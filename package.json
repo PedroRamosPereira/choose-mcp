@@ -1,6 +1,6 @@
 {
   "name": "choose-mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "MCP server that turns agent decisions into structured calls: routing, selection and filtering with probabilities and an uncertainty flag. Works with any OpenAI-compatible LLM or TypeSafe's Jev.",
   "keywords": [
     "mcp",

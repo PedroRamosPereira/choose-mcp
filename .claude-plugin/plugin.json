@@ -1,6 +1,6 @@
 {
   "name": "choose",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Structured decisions for agents: routing, effort and model selection, best-result picking and list filtering with probabilities and an uncertainty flag.",
   "author": { "name": "Pedro Ramos Pereira" },
   "homepage": "https://github.com/PedroRamosPereira/choose-mcp",
