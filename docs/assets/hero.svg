@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 852 468" width="852" height="468" role="img" aria-label="choose-mcp: structured decisions for AI agents architecture diagram">
+  <defs>
+    <style>
+      .mono {
+        font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-ligatures: none;
+      }
+      .bar { font-size: 12px; }
+      .art { font-size: 15.5px; }
+      .sub { font-size: 13.5px; }
+      .diag { font-size: 13.5px; }
+      .trace { font-size: 12.5px; }
+      .bold { font-weight: 600; }
+      .primary { fill: #f0f4f8; }
+      .body { fill: #d8dee4; }
+      .frame { fill: #9aa5b1; }
+      .meta { fill: #6b7680; }
+      .accent { fill: #7ee787; }
+    </style>
+  </defs>
+
+  <!-- Matte graphite surface with hairline border -->
+  <rect x="0.5" y="0.5" width="851" height="467" rx="6" fill="#0b0d0e" stroke="#23282d" stroke-width="1"/>
+
+  <!-- Technical dither top bar -->
+  <text x="32" y="30" class="mono bar" xml:space="preserve"><tspan class="accent">░░░</tspan><tspan class="primary bold"> CHOOSE-MCP</tspan><tspan class="meta"> // STRUCTURED DECISIONS FOR AI AGENTS</tspan></text>
+  <text x="820" y="30" class="mono bar meta" text-anchor="end" xml:space="preserve">MCP STDIO · v1.0.1</text>
+  <line x1="32" y1="44" x2="820" y2="44" stroke="#262c32" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- ASCII block-art title (83 cols) -->
+  <text x="32" y="74" class="mono art" xml:space="preserve"><tspan class="primary"> ██████╗██╗  ██╗ ██████╗  ██████╗ ███████╗███████╗</tspan><tspan class="accent">      ███╗   ███╗ ██████╗██████╗ </tspan></text>
+  <text x="32" y="90" class="mono art" xml:space="preserve"><tspan class="primary">██╔════╝██║  ██║██╔═══██╗██╔═══██╗██╔════╝██╔════╝</tspan><tspan class="accent">      ████╗ ████║██╔════╝██╔══██╗</tspan></text>
+  <text x="32" y="106" class="mono art" xml:space="preserve"><tspan class="primary">██║     ███████║██║   ██║██║   ██║███████╗█████╗  </tspan><tspan class="accent">█████╗██╔████╔██║██║     ██████╔╝</tspan></text>
+  <text x="32" y="122" class="mono art" xml:space="preserve"><tspan class="primary">██║     ██╔══██║██║   ██║██║   ██║╚════██║██╔══╝  </tspan><tspan class="accent">╚════╝██║╚██╔╝██║██║     ██╔═══╝ </tspan></text>
+  <text x="32" y="138" class="mono art" xml:space="preserve"><tspan class="primary">╚██████╗██║  ██║╚██████╔╝╚██████╔╝███████║███████╗</tspan><tspan class="accent">      ██║ ╚═╝ ██║╚██████╗██║     </tspan></text>
+  <text x="32" y="154" class="mono art" xml:space="preserve"><tspan class="primary"> ╚═════╝╚═╝  ╚═╝ ╚═════╝  ╚═════╝ ╚══════╝╚══════╝</tspan><tspan class="accent">      ╚═╝     ╚═╝ ╚═════╝╚═╝     </tspan></text>
+
+  <text x="32" y="180" class="mono sub frame" xml:space="preserve">One MCP tool for structured agent decisions: probabilities per option and an uncertainty flag.</text>
+  <line x1="32" y1="196" x2="820" y2="196" stroke="#262c32" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- Pure Unicode box-drawing architecture diagram (94 cols exact) -->
+  <text x="32" y="224" class="mono diag" xml:space="preserve"><tspan class="meta">                                                               </tspan><tspan class="frame">┌─────────────────────────────┐</tspan></text>
+  <text x="32" y="241" class="mono diag" xml:space="preserve"><tspan class="frame">┌─────────────────────┐      ┌──────────────────────────┐      │  </tspan><tspan class="primary bold">llm</tspan><tspan class="meta">  (OpenAI-compatible)   </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="258" class="mono diag" xml:space="preserve"><tspan class="frame">│  </tspan><tspan class="primary bold">AI AGENT</tspan><tspan class="frame">           │      │  </tspan><tspan class="primary bold">choose-mcp</tspan><tspan class="meta"> (MCP stdio)  </tspan><tspan class="frame">│ </tspan><tspan class="accent">┌──▶</tspan><tspan class="frame"> │  </tspan><tspan class="body">POST /v1/chat/completions  </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="275" class="mono diag" xml:space="preserve"><tspan class="frame">│  </tspan><tspan class="body">Claude Code</tspan><tspan class="frame">        │      │                          │ </tspan><tspan class="accent">│</tspan><tspan class="frame">    │  </tspan><tspan class="meta">logprobs · T-scaling       </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="292" class="mono diag" xml:space="preserve"><tspan class="frame">│  </tspan><tspan class="body">Codex / Hermes</tspan><tspan class="frame">     │ </tspan><tspan class="accent">───▶</tspan><tspan class="frame"> │  </tspan><tspan class="accent bold">tool: choose</tspan><tspan class="frame">            │</tspan><tspan class="accent">─┤</tspan><tspan class="frame">    └─────────────────────────────┘</tspan></text>
+  <text x="32" y="309" class="mono diag" xml:space="preserve"><tspan class="frame">│                     │      │  </tspan><tspan class="body">mode: single | multi</tspan><tspan class="frame">    │ </tspan><tspan class="accent">│</tspan></text>
+  <text x="32" y="326" class="mono diag" xml:space="preserve"><tspan class="frame">│  </tspan><tspan class="meta">{ context,</tspan><tspan class="frame">         │ </tspan><tspan class="accent">◀───</tspan><tspan class="frame"> │  </tspan><tspan class="body">out: choice / approved</tspan><tspan class="frame">  │ </tspan><tspan class="accent">│</tspan><tspan class="frame">    ┌─────────────────────────────┐</tspan></text>
+  <text x="32" y="343" class="mono diag" xml:space="preserve"><tspan class="frame">│    </tspan><tspan class="meta">question,</tspan><tspan class="frame">        │      │       </tspan><tspan class="body">probabilities</tspan><tspan class="frame">      │ </tspan><tspan class="accent">│</tspan><tspan class="frame">    │  </tspan><tspan class="primary bold">typesafe</tspan><tspan class="meta">  (Jev model)      </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="360" class="mono diag" xml:space="preserve"><tspan class="frame">│    </tspan><tspan class="meta">options }</tspan><tspan class="frame">        │      │       </tspan><tspan class="body">uncertain flag</tspan><tspan class="frame">     │ </tspan><tspan class="accent">└──▶</tspan><tspan class="frame"> │  </tspan><tspan class="body">POST /v1/systemone         </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="377" class="mono diag" xml:space="preserve"><tspan class="frame">└─────────────────────┘      └──────────────────────────┘      │  </tspan><tspan class="meta">choice · noul              </tspan><tspan class="frame">│</tspan></text>
+  <text x="32" y="394" class="mono diag" xml:space="preserve"><tspan class="meta">                                                               </tspan><tspan class="frame">└─────────────────────────────┘</tspan></text>
+
+  <!-- 1-line real CLI / MCP trace footer -->
+  <line x1="32" y1="418" x2="820" y2="418" stroke="#262c32" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="32" y="445" class="mono trace" xml:space="preserve"><tspan class="accent bold">$</tspan><tspan class="primary"> npx -y choose-mcp</tspan><tspan class="meta">  │  </tspan><tspan class="body">tools/call choose</tspan><tspan class="accent"> ──▶ </tspan><tspan class="frame">{"choice":"codex","confidence":0.87,"uncertain":false}</tspan></text>
+</svg>

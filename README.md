@@ -1,69 +1,74 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&height=180&color=0:1e293b,100:3178c6&text=choose-mcp&fontColor=ffffff&fontSize=48&fontAlignY=35&desc=Structured%20decisions%20for%20AI%20agents&descAlignY=58" alt="choose-mcp" width="100%">
+<img src="docs/assets/hero.svg" alt="choose-mcp: structured decisions for AI agents" width="100%">
 
-[![npm](https://img.shields.io/npm/v/choose-mcp?logo=npm&color=CB3837)](https://www.npmjs.com/package/choose-mcp)
-[![Node](https://img.shields.io/badge/node-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
-[![MCP](https://img.shields.io/badge/MCP-stdio-111111)](https://modelcontextprotocol.io)
-[![License](https://img.shields.io/badge/license-ISC-blue)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/PedroRamosPereira/choose-mcp?style=flat&logo=github)](https://github.com/PedroRamosPereira/choose-mcp/stargazers)
+<br><br>
 
-**English** · [Português](README.pt-BR.md)
+[![npm](https://img.shields.io/npm/v/choose-mcp?style=flat-square&labelColor=0b0d0e&color=23282d)](https://www.npmjs.com/package/choose-mcp)
+[![Node](https://img.shields.io/badge/node-%3E%3D22-23282d?style=flat-square&labelColor=0b0d0e)](https://nodejs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-23282d?style=flat-square&labelColor=0b0d0e)](tsconfig.json)
+[![MCP](https://img.shields.io/badge/MCP-stdio-23282d?style=flat-square&labelColor=0b0d0e)](https://modelcontextprotocol.io)
+[![License](https://img.shields.io/badge/license-ISC-23282d?style=flat-square&labelColor=0b0d0e)](LICENSE)
+
+English · [Português (BR)](README.pt-BR.md)
 
 </div>
 
-An [MCP](https://modelcontextprotocol.io) server with one tool, **`choose`**. Your agent sends a context, a question and a list of options. The server answers with a choice, a probability for each option and an uncertainty flag.
+`choose-mcp` is an [MCP](https://modelcontextprotocol.io) server that exposes one tool, `choose`. Your agent sends a context, a question, and a map of named options; the server returns the selected option, a probability for each option, and an `uncertain` flag when confidence falls below a threshold.
 
 Two interchangeable backends produce the probabilities:
 
-- **`llm`**: any OpenAI-compatible LLM (Ollama, llama.cpp, vLLM, OpenAI). Probabilities come from the model's token logprobs. No account needed.
-- **`typesafe`**: TypeSafe's Jev model, a decision-only model that returns typed probabilities. Optional.
+- `llm` works with any OpenAI-compatible server that returns token logprobs (Ollama, llama.cpp, vLLM, OpenAI), with a sampling fallback when logprobs are unavailable. No extra account required.
+- `typesafe` calls TypeSafe's Jev model, a decision model that returns typed probabilities directly. Optional.
 
-The tool, its input and its output are the same on both.
+The tool schema, inputs, and outputs stay identical on both backends.
 
 ## Quick start
 
-No clone or build needed: the client starts the server through `npx`. Pick a backend:
+You do not need to clone or build the repository; your MCP client runs the server through `npx`. Pick a backend:
 
 ```bash
-# Any OpenAI-compatible LLM (here: a local Ollama)
+# Any OpenAI-compatible LLM (example: local Ollama)
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- npx -y choose-mcp
 
-# or TypeSafe's Jev
+# Or TypeSafe's Jev
 claude mcp add choose -e TYPESAFE_API_KEY=your-key -- npx -y choose-mcp
 ```
 
-### As a Claude Code plugin (server + skill)
+### Claude Code plugin (server + skill)
 
 ```text
 /plugin marketplace add PedroRamosPereira/choose-mcp
 /plugin install choose@choose-mcp
 ```
 
-The plugin registers the MCP server and adds a `choose` skill that teaches the agent when and how to call the tool. It asks for the backend settings (LLM model and URL, or TypeSafe key); change them later with `claude plugin configure choose`.
+The plugin registers the MCP server and installs the `choose` skill (`skills/choose/SKILL.md`), which tells Claude when and how to call the tool. Setup prompts for either the LLM settings or a TypeSafe API key; update them later with `claude plugin configure choose`.
 
-To work on the code, run from source instead:
+### Running from source
 
 ```bash
-git clone https://github.com/PedroRamosPereira/choose-mcp.git && cd choose-mcp
-npm install && npm run build
+git clone https://github.com/PedroRamosPereira/choose-mcp.git
+cd choose-mcp
+npm install
+npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
-## Why
+## Why use it
 
-Agents pick between options all the time: which agent takes a task, how much effort it deserves, which result wins, which list items matter. When the LLM decides inside its own reply, you get an answer with no confidence attached.
+Agents constantly pick between fixed options: which subagent gets a task, how much reasoning effort a ticket needs, which draft is better, or which files matter for a bug. When an LLM decides inline inside its own reply, you get an answer with no probability distribution and no explicit signal that the call was close.
 
-`choose` turns that decision into a structured call:
+`choose` moves that decision into a typed tool call:
 
-- The answer is one of the options you passed in.
-- Each option gets a probability.
-- Below the confidence threshold, the answer carries `uncertain: true` and the agent asks you before acting.
+- The choice is constrained to the option keys you pass in.
+- Every option gets a numeric probability.
+- When confidence drops below your threshold, the response sets `uncertain: true` so the agent pauses and asks you before acting.
 
-## Highlight: picking the right effort
+## Examples
 
-Max effort on every task burns tokens and time. Minimum effort fails hard tasks. Let the orchestrator ask for the *reasoning effort* before it delegates:
+### Picking reasoning effort
+
+Running every task at maximum reasoning effort burns tokens and wall-clock time, while minimum effort misses harder bugs. Have your orchestrator ask for the effort tier before delegating:
 
 ```json
 {
@@ -78,40 +83,17 @@ Max effort on every task burns tokens and time. Minimum effort fails hard tasks.
 ```
 
 ```json
-{ "choice": "low", "confidence": 0.93, "probabilities": { "low": 0.93, "medium": 0.06, "high": 0.01 }, "uncertain": false }
+{
+  "choice": "low",
+  "confidence": 0.93,
+  "probabilities": { "low": 0.93, "medium": 0.06, "high": 0.01 },
+  "uncertain": false
+}
 ```
 
-Swap the options for model names and you get model routing. When the answer hesitates between `medium` and `high`, the `uncertain` flag stops the agent from picking the cheaper one on a guess.
+Swap the option keys for model names to get model routing. When scores split between `medium` and `high`, `uncertain: true` keeps the agent from silently picking the cheaper tier on a guess.
 
-## How it works
-
-```mermaid
-flowchart LR
-    A[Agent<br/>Claude Code, Codex, Hermes...] -- "choose(context, question, options)" --> S[choose-mcp]
-    S -- "backend llm: POST /chat/completions<br/>(logprobs)" --> L[(OpenAI-compatible LLM<br/>Ollama, llama.cpp, vLLM, OpenAI)]
-    S -- "backend typesafe: POST /v1/systemone" --> J[(TypeSafe API<br/>Jev model)]
-    L -- probabilities --> S
-    J -- probabilities --> S
-    S -- "choice + confidence + uncertain" --> A
-```
-
-| Mode | What is asked | Use it for | Output |
-| --- | --- | --- | --- |
-| `single` | one `choice` question with every option | routing, picking the best result | `{ choice, confidence, probabilities, uncertain }` |
-| `multi` | one yes/no question per option | filtering a list | `{ approved, probabilities, doubtful, uncertain }` |
-
-In `multi` mode, an option passes at probability 0.5 or higher. Scores near 0.5 signal doubt: with a 0.6 threshold, anything between 0.4 and 0.6 lands in `doubtful`. A threshold of 0.5 or lower turns `doubtful` off, just as it never flags a two-option `single` decision (its confidence is always at least 0.5).
-
-How each backend answers:
-
-| | `typesafe` | `llm` |
-| --- | --- | --- |
-| `single` | one `choice` question | one call, options labelled A-Z (up to 26), probabilities from the logprobs of the first answer token |
-| `multi` | one `noul` question per option, in one request | one Yes/No call per option, run in parallel (`CHOOSE_LLM_CONCURRENCY`) |
-| Options | 2 to 255 | `single`: 2 to 26. `multi`: 2 to 255 |
-| Calibration | done by the model | yours to tune (see [Calibration](#calibration)) |
-
-## Example: routing a task
+### Routing a task
 
 ```json
 {
@@ -135,70 +117,130 @@ How each backend answers:
 }
 ```
 
+### Filtering a list
+
+Use `mode: "multi"` when more than one option can fit. Each option is judged independently, and borderline scores land in `doubtful`:
+
+```json
+{
+  "context": { "goal": "Find files involved in the login bug", "bug": "Session expires right after login" },
+  "question": "Is this file likely involved in the bug?",
+  "options": {
+    "src/auth/session.ts": "Session creation and expiry",
+    "src/auth/middleware.ts": "Checks session cookie on incoming requests",
+    "src/ui/Button.tsx": "Generic button component"
+  },
+  "mode": "multi"
+}
+```
+
+```json
+{
+  "approved": ["src/auth/session.ts", "src/auth/middleware.ts"],
+  "probabilities": {
+    "src/auth/session.ts": 0.91,
+    "src/auth/middleware.ts": 0.54,
+    "src/ui/Button.tsx": 0.04
+  },
+  "doubtful": ["src/auth/middleware.ts"],
+  "uncertain": true
+}
+```
+
+## How it works
+
+```text
+mode: "single"  (default threshold = 0.6)
+0.0 ───────────────────────── 0.6 ──────────────── 1.0
+│        uncertain: true       │  uncertain: false   │
+
+mode: "multi"   (default threshold = 0.6)
+0.0 ──────────── 0.4 ──── 0.5 ──── 0.6 ─────────── 1.0
+│    rejected     │    doubtful     │    approved    │
+                  └─── uncertain ───┘
+                           └───── approved (>= 0.5) ─┘
+```
+
+| Mode | What is asked | Typical use | Output |
+| --- | --- | --- | --- |
+| `single` | One choice question with all options | Task routing, effort/model selection, picking the best draft | `{ choice, confidence, probabilities, uncertain }` |
+| `multi` | One Yes/No question per option | Filtering files, issues, or search results | `{ approved, probabilities, doubtful, uncertain }` |
+
+In `multi` mode, options with probability `>= 0.5` appear in `approved`, sorted from highest to lowest. Scores close to `0.5` signal doubt: with the default `0.6` threshold, anything strictly between `0.4` and `0.6` goes into `doubtful` and flips `uncertain` to `true`. A threshold of `0.5` or lower disables `doubtful`, just as it never flags a two-option `single` decision whose winning probability is at least `0.5`.
+
+Backend mechanics:
+
+| | `typesafe` | `llm` |
+| --- | --- | --- |
+| `single` | One `choice` question | One `/v1/chat/completions` call, options labeled `A`-`Z` (up to 26), probabilities read from first-token `top_logprobs` |
+| `multi` | One `noul` question per option in a single request | One Yes/No call per option, run concurrently (`CHOOSE_LLM_CONCURRENCY`) |
+| Option limit | 2 to 255 | `single`: 2 to 26. `multi`: 2 to 255 |
+| Calibration | Handled by Jev | Tuned with `CHOOSE_LLM_TEMPERATURE` (see [Calibration](#calibration)) |
+
 ## Configuration
 
-### Choosing the backend
+### Backend selection
 
-| `CHOOSE_BACKEND` | `TYPESAFE_API_KEY` | `CHOOSE_LLM_MODEL` | Backend |
+| `CHOOSE_BACKEND` | `TYPESAFE_API_KEY` | `CHOOSE_LLM_MODEL` | Active backend |
 | --- | --- | --- | --- |
-| `typesafe` or `llm` | any | any | the one you set |
-| (unset) | set | any | `typesafe` (so existing setups keep working) |
+| `typesafe` or `llm` | any | any | Explicit value |
+| (unset) | set | any | `typesafe` (keeps older setups working) |
 | (unset) | unset | set | `llm` |
-| (unset) | unset | unset | error telling you to set one of the two |
+| (unset) | unset | unset | Startup warning on stderr; tool calls fail with a config error |
 
-### Variables
+### Environment variables
 
 | Variable | Backend | Default | Description |
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | both | auto | `typesafe` or `llm` |
-| `CHOOSE_THRESHOLD` | both | `0.6` | minimum confidence before flagging `uncertain`, between 0 and 1 |
-| `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for this backend) |
-| `JEV_MODEL` | typesafe | `jev-latest` | model version |
-| `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | API URL, used by the tests |
-| `CHOOSE_LLM_MODEL` | llm | | model name, e.g. `qwen2.5:7b-instruct` or `gpt-4.1-mini` (required for this backend) |
-| `CHOOSE_LLM_BASE_URL` | llm | `http://localhost:11434/v1` | any OpenAI-compatible `/v1` |
-| `CHOOSE_LLM_API_KEY` | llm | | sent as a Bearer token when set |
-| `CHOOSE_LLM_TEMPERATURE` | llm | `1` | temperature scaling for calibration (not the sampling temperature) |
-| `CHOOSE_LLM_SAMPLES` | llm | `0` | `N > 0` estimates by sampling when the API returns no logprobs |
-| `CHOOSE_LLM_CONCURRENCY` | llm | `4` | parallel calls in `multi` mode |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | timeout per call |
+| `CHOOSE_THRESHOLD` | both | `0.6` | Minimum confidence before setting `uncertain: true`, between `0` and `1` |
+| `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for `typesafe`) |
+| `JEV_MODEL` | typesafe | `jev-latest` | Jev model version |
+| `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | Base URL for the TypeSafe API |
+| `CHOOSE_LLM_MODEL` | llm | | Model name, e.g. `qwen2.5:7b-instruct` or `gpt-4.1-mini` (required for `llm`) |
+| `CHOOSE_LLM_BASE_URL` | llm | `http://localhost:11434/v1` | Any OpenAI-compatible `/v1` base URL |
+| `CHOOSE_LLM_API_KEY` | llm | | Sent as a Bearer token when set |
+| `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
+| `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
+| `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
+| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Per-request timeout in milliseconds |
 
-### The `llm` backend
+### Notes on the `llm` backend
 
-It works with servers that return `logprobs` on `/v1/chat/completions`: OpenAI models without reasoning, vLLM, llama.cpp and recent Ollama (check your version; support for this through the OpenAI-compatible route has varied).
+The `llm` backend expects `/v1/chat/completions` to return `logprobs` (`top_logprobs: 20`): OpenAI non-reasoning models, vLLM, llama.cpp, and Ollama `>= 0.12.11` (support on Ollama's OpenAI-compatible route has varied by version, so check yours).
 
-- Reasoning models (o-series, gpt-5) reject `logprobs` and return an error.
-- Probability the model puts **outside** the allowed answers lowers `confidence` in `single` and pulls the score toward 0.5 in `multi`, so `uncertain` rises on its own.
-- If the model answers entirely outside the allowed labels, the call fails with an error instead of guessing.
-- In `multi` mode each option is one call that resends the whole context, so N options cost N times the context. Keep `context` lean for long lists. Servers with prefix caching (vLLM, llama.cpp) absorb part of the cost, since the context comes first in the prompt.
-- APIs without logprobs (Anthropic's OpenAI layer) only work with `CHOOSE_LLM_SAMPLES=N`. Confidence then moves in steps of 1/N, so with `N=5` and a 0.6 threshold you need 3 of 5 matching answers.
+- Reasoning models (o-series, gpt-5) reject `logprobs` and return an API error.
+- Probability mass the model puts outside the allowed labels is treated as coverage loss: it lowers `confidence` in `single` mode and pulls the score toward `0.5` in `multi` mode, raising `uncertain` automatically.
+- If the model puts effectively zero probability mass on the allowed labels (for example, a chatty model or one with thinking enabled), the call fails with an error instead of guessing.
+- In `multi` mode, each option is a separate request carrying the full `context`, so `N` options pay the context cost `N` times. Keep `context` lean on long lists. Servers with prefix caching (vLLM, llama.cpp) absorb much of that cost because `context` comes first in the prompt.
+- APIs without logprobs (such as Anthropic's OpenAI compatibility layer) require `CHOOSE_LLM_SAMPLES=N`. Confidence then moves in steps of `1/N`: with `N=5` and a `0.6` threshold, 3 matching replies out of 5 pass.
 
 ## Calibration
 
-A token probability is not the same as the chance of being right. Instruction-tuned models tend to be overconfident, so a 0.9 can be worth much less. The `typesafe` backend handles this itself. For `llm`, you tune one number, `CHOOSE_LLM_TEMPERATURE`: above 1 softens an overconfident model, below 1 sharpens it. The choice never changes, only the confidence.
+Token probability is not calibrated accuracy. Instruction-tuned models are often overconfident, so a `0.90` score can correspond to a much lower real hit rate. TypeSafe's Jev handles calibration internally. On the `llm` backend, you adjust `CHOOSE_LLM_TEMPERATURE`: values above `1` flatten an overconfident model, and values below `1` sharpen it. Scaling never changes the winning `choice`, only `probabilities` and `confidence`.
 
-Write 50 to 200 real decisions with the right answer, one JSON per line (see [`scripts/calib.example.jsonl`](scripts/calib.example.jsonl)):
+Prepare 50 to 200 real decisions with ground-truth labels, one JSON object per line (see [`scripts/calib.example.jsonl`](scripts/calib.example.jsonl)):
 
 ```json
 {"context": {"task": "Fix a typo"}, "question": "What effort level?", "options": {"low": "...", "medium": "...", "high": "..."}, "answer": "low"}
 ```
 
-Then run:
+Run the calibration script:
 
 ```bash
 CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 ```
 
-It prints accuracy, the ECE before and after, the `CHOOSE_LLM_TEMPERATURE` to use, and a table of `CHOOSE_THRESHOLD` against how many decisions stay automatic and how accurate they are. Pick the lowest threshold that gives the accuracy you accept.
+The script queries each example once, searches `T` between `0.25` and `5.0` by negative log-likelihood, and prints accuracy, 5-bin ECE before and after scaling, the suggested `CHOOSE_LLM_TEMPERATURE`, and a table mapping `CHOOSE_THRESHOLD` (`0.5` to `0.9`) to the share of automatic decisions and their accuracy. Pick the lowest threshold that meets the accuracy you want.
 
-- The result holds for that model and that prompt. Recalibrate if either changes.
-- It calibrates `single` mode only. `multi` scores are never scaled by `CHOOSE_LLM_TEMPERATURE`.
-- If T lands on the edge of the search range (0.25 to 5), the script warns you: you probably need more examples, or the model fits the task poorly.
+- The fitted `T` applies only to that model and prompt shape. Recalibrate if either changes.
+- Calibration applies to `single` mode only. `multi` Yes/No scores are never scaled by `CHOOSE_LLM_TEMPERATURE`.
+- If `T` lands at the edge of the search range (`0.25` or `4.95+`), the script warns you: you likely need more examples, or the model is a poor fit for the task.
 
 ## Client setup
 
 <details>
-<summary><b>Claude Code</b></summary>
+<summary>Claude Code</summary>
 
 ```bash
 claude mcp add choose --scope user -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- npx -y choose-mcp
@@ -209,7 +251,7 @@ claude mcp add choose --scope user -e TYPESAFE_API_KEY=your-key -- npx -y choose
 </details>
 
 <details>
-<summary><b>Codex</b></summary>
+<summary>Codex</summary>
 
 ```toml
 # ~/.codex/config.toml
@@ -222,9 +264,9 @@ env = { CHOOSE_LLM_MODEL = "qwen2.5:7b-instruct" }   # or { TYPESAFE_API_KEY = "
 </details>
 
 <details>
-<summary><b>Hermes Agent</b></summary>
+<summary>Hermes Agent</summary>
 
-Hermes doesn't forward environment variables to MCP servers. Put them in the `env` block of `~/.hermes/config.yaml`:
+Hermes does not forward shell environment variables to MCP servers. Declare them in the `env` block of `~/.hermes/config.yaml`:
 
 ```yaml
 mcp_servers:
@@ -235,75 +277,68 @@ mcp_servers:
       CHOOSE_LLM_MODEL: "qwen2.5:7b-instruct"   # or TYPESAFE_API_KEY: "your-key"
 ```
 
-Then run `/reload-mcp` in the chat.
+Then run `/reload-mcp` in chat.
 
 </details>
 
 <details>
-<summary><b>OpenBot</b></summary>
+<summary>OpenBot</summary>
 
-OpenBot runs agents through their CLIs (Claude Code, Codex and others). Register the server in the CLI your agent uses, as shown above.
+OpenBot runs agents through their underlying CLIs (Claude Code, Codex, and others). Register the server in whichever CLI your agent uses, as shown above.
 
 </details>
 
 > [!TIP]
-> With `uncertain: true` and no rule, the agent stops and shows you the options. To let it decide alone, add to its instructions:
+> When `uncertain: true` comes back with no rule configured, the agent stops and shows you the options and probabilities. To let it proceed on its own, add this rule to its instructions:
 > ```text
 > When choose returns uncertain=true, go with the highest-probability option and note that in your answer.
 > ```
 
-## Letting the agent use it on its own
+## Autonomous use
 
-The agent should call `choose` when a decision shows up, without you naming the tool. Three layers handle that:
+Ideally, the agent calls `choose` whenever a real decision comes up without you naming the tool. Three mechanisms handle that:
 
-1. **Server instructions** (every MCP client): the server sends a short "when to call, when not to" guide in the MCP handshake. Clients such as Claude Code put it in the model's system prompt, even when tool schemas are deferred.
-2. **Skill** (Claude Code plugin): the `choose` skill loads on demand and teaches how to build a good call, with ready-made patterns for routing, effort and filtering.
-3. **A rule in your instructions** (any client, e.g. `CLAUDE.md` or `AGENTS.md`):
+1. Server instructions sent during the MCP handshake (works in any MCP client). Clients like Claude Code inject these instructions into the system prompt even when tool schemas are deferred.
+2. The `choose` skill in the Claude Code plugin (`skills/choose/SKILL.md`), which loads on demand with patterns for routing, effort selection, and list filtering.
+3. An explicit rule in your own agent instructions (such as `CLAUDE.md` or `AGENTS.md`):
 
 ```text
 Before delegating a task, picking an effort level or model, choosing among results or filtering a list, call the choose tool instead of deciding in your head. Skip it when only one option is reasonable.
 ```
 
-The guide also tells the agent when **not** to call it: every call goes to another model, so trivial or already-decided choices stay with the agent.
+Both the handshake instructions and the skill also tell the agent when not to call `choose`: every call invokes another model, so trivial or already-settled choices stay with the main agent.
 
 ## Project structure
 
 ```text
 choose-mcp/
-├── .claude-plugin/   # Claude Code plugin and marketplace manifests
-├── .mcp.json         # MCP server registration used by the plugin
+├── .claude-plugin/          # Claude Code plugin and marketplace manifests
+├── .mcp.json                # MCP server registration used by the plugin
+├── docs/assets/
+│   └── hero.svg             # ASCII Pure Terminal header and architecture diagram
 ├── skills/choose/
-│   └── SKILL.md      # skill: when and how to call choose
+│   └── SKILL.md             # Skill: when and how to call choose
 ├── src/
-│   ├── index.ts      # MCP server, instructions, tool schema, backend selection and the Jev call
-│   └── llm.ts        # llm backend: logprobs, temperature scaling, sampling fallback
+│   ├── index.ts             # MCP server, instructions, Zod schemas, backend selection, Jev client
+│   └── llm.ts               # OpenAI-compatible backend: logprobs, temperature scaling, sampling fallback
 ├── scripts/
-│   ├── calibrate.mjs         # finds CHOOSE_LLM_TEMPERATURE and a threshold from labelled examples
-│   └── calib.example.jsonl   # example input
+│   ├── calibrate.mjs        # Fits CHOOSE_LLM_TEMPERATURE and threshold table from JSONL
+│   └── calib.example.jsonl  # Sample calibration input
 ├── test/
-│   └── e2e.mjs       # fake TypeSafe + OpenAI-compatible API, real MCP client over stdio
+│   └── e2e.mjs              # Local mock APIs + real MCP client over stdio
 ├── package.json
 └── tsconfig.json
 ```
 
 ## Technical decisions
 
-- **Two dependencies**: the official MCP SDK and Zod. HTTP goes through Node's native `fetch`.
-- **Backends without an abstraction**: two functions with the same signature, picked by one `if`. `llm.ts` is a separate file because `index.ts` starts the server on import, which would make its pure functions untestable.
-- **Validation at the boundary**: Zod rejects fewer than 2 or more than 255 options, and thresholds outside 0 to 1, before the server spends an API call. An invalid `CHOOSE_THRESHOLD` stops the server at startup instead of silently disabling `uncertain`.
-- **Doubt is not discarded**: logprob mass outside the allowed labels counts as uncertainty, so the output format needs no extra field.
-- **Structured output**: the tool declares an `outputSchema` and returns `structuredContent`, so clients can validate the result and agents read typed fields.
-- **Errors as results**: API failures return to the agent as `isError`, so it can retry or tell you. The `llm` backend retries 429 and 5xx twice before failing.
-- **Free end-to-end test**: `npm test` starts a local server that mimics both APIs, connects a real MCP client and checks both modes, both backends and the error cases.
-
-## Star history
-
-<a href="https://star-history.com/#PedroRamosPereira/choose-mcp&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=PedroRamosPereira/choose-mcp&type=Date&theme=dark">
-    <img alt="Star history" src="https://api.star-history.com/svg?repos=PedroRamosPereira/choose-mcp&type=Date" width="600">
-  </picture>
-</a>
+- Runtime dependencies stay at two packages (`@modelcontextprotocol/sdk` and `zod`), using Node's native `fetch` and `AbortSignal.timeout`.
+- Backends share one function signature selected by a single `if`, with no wrapper interface. `src/llm.ts` lives in its own module because `src/index.ts` connects the stdio server on import, which would prevent unit testing `labelMass` and `scale`.
+- Zod validates inputs before any API call (2 to 255 options, threshold in `0..1`). An invalid `CHOOSE_THRESHOLD` fails fast at startup instead of silently turning off `uncertain`.
+- Logprob mass outside the allowed labels counts toward uncertainty instead of being normalized away, so the output format needs no extra field.
+- The `choose` tool declares an `outputSchema` and returns `structuredContent` alongside JSON text so clients can validate typed responses.
+- Upstream failures return to the agent as `isError: true` so it can recover or report back. The `llm` backend retries HTTP `429` and `5xx` responses twice (`1s`, `2s` backoff) before failing.
+- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, and error paths.
 
 ## License
 
