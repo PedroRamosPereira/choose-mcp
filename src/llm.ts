@@ -3,13 +3,13 @@
 export type Question = { type: "choice" | "noul"; instructions: string; criteria?: Record<string, string> };
 type Top = { token: string; logprob: number };
 
-const BASE = process.env.CHOOSE_LLM_BASE_URL ?? "http://localhost:11434/v1";
+const BASE = process.env.CHOOSE_LLM_BASE_URL?.trim() || "http://localhost:11434/v1";
 const MODEL = process.env.CHOOSE_LLM_MODEL;
 const KEY = process.env.CHOOSE_LLM_API_KEY;
-const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE ?? 1);
+const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
-const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY ?? 4);
-const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS ?? 60000);
+const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
+const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS?.trim() || 60000);
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SYSTEM = "You are a classifier. Reply with exactly one of the allowed labels and nothing else.";
 
