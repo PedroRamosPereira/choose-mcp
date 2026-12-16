@@ -19,7 +19,7 @@ if (!process.env.TYPESAFE_API_KEY && !process.env.CHOOSE_LLM_MODEL)
 async function jev(state: unknown, questions: Record<string, Question>) {
   const key = process.env.TYPESAFE_API_KEY;
   if (!key) throw new Error("TYPESAFE_API_KEY is not set. Set it to use Jev, or set CHOOSE_LLM_MODEL to use an OpenAI-compatible LLM (see README).");
-  const r = await fetch(`${API}/v1/systemone`, {
+  const r = await fetch(`${API.replace(/\/+$/, "")}/v1/systemone`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: MODEL, state, questions }),
