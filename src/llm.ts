@@ -28,9 +28,12 @@ export function labelMass(top: Top[], labels: string[]): Record<string, number> 
 
 // Temperature scaling restricted to the labels: softmax(log(m) / T).
 export function scale(mass: Record<string, number>, temp: number): Record<string, number> {
-  const pow = Object.entries(mass).map(([k, m]) => [k, m ** (1 / temp)] as const);
+  const entries = Object.entries(mass);
+  const max = entries.reduce((m, [, v]) => Math.max(m, v), 0);
+  if (!(max > 0)) return Object.fromEntries(entries.map(([k]) => [k, 0]));
+  const pow = entries.map(([k, m]) => [k, (m / max) ** (1 / temp)] as const);
   const z = pow.reduce((s, [, v]) => s + v, 0);
-  return Object.fromEntries(pow.map(([k, v]) => [k, z > 0 ? v / z : 0]));
+  return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
 
 async function chat(body: object): Promise<any> {
