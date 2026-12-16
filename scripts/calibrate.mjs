@@ -18,10 +18,11 @@ assert.ok(rows.length >= 2, "need at least 2 examples (50-200 recommended)");
 
 // One model call per example. Everything after this is arithmetic on the raw mass.
 const data = [];
-for (const r of rows) {
+for (const [i, r] of rows.entries()) {
   const ctx = typeof r.context === "string" ? r.context : JSON.stringify(r.context, null, 2);
   const mass = await massFor(ctx, { type: "choice", instructions: r.question, criteria: r.options });
   const c = Math.min(1, Object.values(mass).reduce((s, v) => s + v, 0)); // coverage, same as the tool
+  if (c < 1e-6) throw new Error(`example ${i + 1}: the LLM answered outside the allowed labels. Use an instruct model or disable thinking.`);
   data.push({ mass, answer: r.answer, c });
 }
 
