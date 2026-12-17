@@ -40,7 +40,7 @@ async function chat(body: object): Promise<any> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (KEY) headers.Authorization = `Bearer ${KEY}`;
   for (let i = 0; ; i++) {
-    const r = await fetch(`${BASE}/chat/completions`, {
+    const r = await fetch(`${BASE.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify({ model: MODEL, ...body }),
