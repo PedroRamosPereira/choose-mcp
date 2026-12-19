@@ -115,6 +115,9 @@ async function fails(env, args, re) {
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", ...LLM }, SINGLE, /logprobs/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "chatty", ...LLM }, SINGLE, /outside the allowed labels/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fail", ...LLM }, SINGLE, /401/);
+// A timeout that is not a positive whole number is named in the error.
+for (const v of ["60s", "0", "3000000000"])
+  await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_TIMEOUT_MS: v, ...LLM }, SINGLE, /CHOOSE_LLM_TIMEOUT_MS/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
   { ...SINGLE, options: Object.fromEntries(Array.from({ length: 27 }, (_, i) => [`o${i}`, "x"])) }, /up to 26/);
 await fails({}, SINGLE, /CHOOSE_LLM_MODEL/);

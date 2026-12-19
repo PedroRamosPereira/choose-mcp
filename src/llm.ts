@@ -37,6 +37,9 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
 }
 
 async function chat(body: object): Promise<any> {
+  // Above 2^31-1 Node timers overflow and fire after 1 ms.
+  if (!(Number.isInteger(TIMEOUT) && TIMEOUT > 0 && TIMEOUT <= 2147483647))
+    throw new Error("CHOOSE_LLM_TIMEOUT_MS must be a whole number of milliseconds from 1 to 2147483647");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (KEY) headers.Authorization = `Bearer ${KEY}`;
   for (let i = 0; ; i++) {
