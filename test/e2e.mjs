@@ -128,6 +128,9 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   near(s.confidence, 1);
 }
 
+// A fractional sample count would cap confidence below 1, so it is refused.
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "2.5", ...LLM }, SINGLE, /CHOOSE_LLM_SAMPLES must be a whole number/);
+
 console.log("ok");
 for (const c of clients) await c.close();
 api.close();
