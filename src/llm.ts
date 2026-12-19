@@ -63,6 +63,7 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   }
   if (!(SAMPLES > 0))
     throw new Error("The LLM API returned no logprobs. Use a server that exposes them (OpenAI non-reasoning models, vLLM, llama.cpp, Ollama >= 0.12.11) or set CHOOSE_LLM_SAMPLES (e.g. 5) to estimate by sampling.");
+  if (!Number.isInteger(SAMPLES)) throw new Error("CHOOSE_LLM_SAMPLES must be a whole number");
   // Sampling fallback: each answer weighs 1/N, so labelMass turns counts into frequencies.
   const outs = await Promise.all(Array.from({ length: SAMPLES }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
   return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
