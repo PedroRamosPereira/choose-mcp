@@ -4,8 +4,8 @@ export type Question = { type: "choice" | "noul"; instructions: string; criteria
 type Top = { token: string; logprob: number };
 
 const BASE = process.env.CHOOSE_LLM_BASE_URL?.trim() || "http://localhost:11434/v1";
-const MODEL = process.env.CHOOSE_LLM_MODEL;
-const KEY = process.env.CHOOSE_LLM_API_KEY;
+const MODEL = process.env.CHOOSE_LLM_MODEL?.trim() || undefined;
+const KEY = process.env.CHOOSE_LLM_API_KEY?.trim() || undefined;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);

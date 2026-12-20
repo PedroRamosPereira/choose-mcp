@@ -11,13 +11,15 @@ const MODEL = process.env.JEV_MODEL?.trim() || "jev-latest";
 const DEFAULT_THRESHOLD = Number(process.env.CHOOSE_THRESHOLD?.trim() || 0.6);
 if (!(DEFAULT_THRESHOLD >= 0 && DEFAULT_THRESHOLD <= 1)) throw new Error("CHOOSE_THRESHOLD must be a number between 0 and 1");
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
-const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (process.env.TYPESAFE_API_KEY || !process.env.CHOOSE_LLM_MODEL ? "typesafe" : "llm");
+const hasTypesafeKey = Boolean(process.env.TYPESAFE_API_KEY?.trim());
+const hasLlmModel = Boolean(process.env.CHOOSE_LLM_MODEL?.trim());
+const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (hasTypesafeKey || !hasLlmModel ? "typesafe" : "llm");
 // Tool calls still fail with a clear error; this makes a broken install visible in the client's MCP logs right away.
-if (!process.env.TYPESAFE_API_KEY && !process.env.CHOOSE_LLM_MODEL)
+if (!hasTypesafeKey && !hasLlmModel)
   console.error("choose-mcp: no backend configured. Set CHOOSE_LLM_MODEL (OpenAI-compatible LLM) or TYPESAFE_API_KEY (Jev); every call will fail until then.");
 
 async function jev(state: unknown, questions: Record<string, Question>) {
-  const key = process.env.TYPESAFE_API_KEY;
+  const key = process.env.TYPESAFE_API_KEY?.trim();
   if (!key) throw new Error("TYPESAFE_API_KEY is not set. Set it to use Jev, or set CHOOSE_LLM_MODEL to use an OpenAI-compatible LLM (see README).");
   const r = await fetch(`${API.replace(/\/+$/, "")}/v1/systemone`, {
     method: "POST",
