@@ -46,8 +46,11 @@ export async function choose(a: {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
-    const { choice, confidence, probabilities } = answers.q;
-    return { choice, confidence, probabilities, uncertain: confidence < a.threshold };
+    const { choice, confidence, probabilities, source, samples } = answers.q;
+    const samplingMeta = source === "sampling"
+      ? { source: "sampling" as const, note: `Estimated by sampling (N=${samples}); confidence moves in steps of 1/${samples}.` }
+      : {};
+    return { choice, confidence, probabilities, uncertain: confidence < a.threshold, ...samplingMeta };
   }
   const names = Object.keys(a.options);
   const qs = Object.fromEntries(
@@ -58,7 +61,11 @@ export async function choose(a: {
   const approved = names.filter((n) => probabilities[n] >= 0.5).sort((x, y) => probabilities[y] - probabilities[x]);
   // Noul near 0.5 = real doubt between yes and no. With threshold 0.6, doubtful = between 0.4 and 0.6.
   const doubtful = names.filter((n) => probabilities[n] > 1 - a.threshold && probabilities[n] < a.threshold);
-  return { approved, probabilities, doubtful, uncertain: doubtful.length > 0 };
+  const sampled = Object.values(answers).find((x: any) => x.source === "sampling");
+  const samplingMeta = sampled
+    ? { source: "sampling" as const, note: `Estimated by sampling (N=${sampled.samples}); confidence moves in steps of 1/${sampled.samples}.` }
+    : {};
+  return { approved, probabilities, doubtful, uncertain: doubtful.length > 0, ...samplingMeta };
 }
 
 const DESCRIPTION = `Route, delegate, classify, rank or filter: pick between known options and get a probability for each plus an uncertainty flag (backend: TypeSafe's Jev model or any OpenAI-compatible LLM). Use it whenever you need to decide between known options based on context: route a task to an agent, pick the right effort level or model for a task, pick the best result among several, filter the relevant items from a list, or any other "which of these options" decision. Use it at any step where you spot that need, not only at the orchestrator step.
@@ -111,6 +118,8 @@ server.registerTool(
       doubtful: z.array(z.string()).optional(),
       probabilities: z.record(z.string(), z.number()),
       uncertain: z.boolean(),
+      source: z.enum(["logprobs", "sampling"]).optional(),
+      note: z.string().optional(),
     },
   },
   async (args) => {

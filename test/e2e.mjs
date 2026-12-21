@@ -17,9 +17,20 @@ assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
+let logprobRejectProbes = 0;
+let logprobRejectSamples = 0;
+
 function fakeChat(body) {
   if (body.model === "fail") return [401, { error: { message: "bad key" } }];
   if (body.model === "nologprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
+  if (body.model === "rejects-logprobs") {
+    if (body.logprobs) {
+      logprobRejectProbes++;
+      return [400, { error: { message: "Parameter 'logprobs' is not supported for this model." } }];
+    }
+    logprobRejectSamples++;
+    return [200, { choices: [{ message: { role: "assistant", content: "B" } }] }];
+  }
   const prompt = body.messages.at(-1).content;
   const top = body.model === "chatty" ? lp([["Sure", 0.9], ["Here", 0.1]])
     : prompt.includes("Options:") ? lp([["A", 0.5], [" B", 0.3], ["The", 0.2]]) // 20% outside the labels
@@ -125,8 +136,29 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
+  assert.equal(s.source, "sampling");
+  assert.match(s.note, /1\/3/);
   near(s.confidence, 1);
 }
+
+// HTTP 400 rejecting logprobs triggers automatic sampling fallback and caches the model in memory.
+{
+  logprobRejectProbes = 0;
+  logprobRejectSamples = 0;
+  const { raw, call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "rejects-logprobs", ...LLM });
+  const first = await call(SINGLE);
+  assert.equal(first.choice, "claude");
+  assert.equal(first.source, "sampling");
+  assert.match(first.note, /1\/5/);
+  near(first.confidence, 1);
+  assert.equal(logprobRejectProbes, 1);
+  assert.equal(logprobRejectSamples, 5);
+  assert.deepEqual((await raw(SINGLE)).structuredContent.source, "sampling");
+  // Second call on the same process must skip the failing logprobs probe.
+  assert.equal(logprobRejectProbes, 1);
+  assert.equal(logprobRejectSamples, 10);
+}
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "rejects-logprobs", CHOOSE_LLM_AUTO_SAMPLES: "0", ...LLM }, SINGLE, /400/);
 
 console.log("ok");
 for (const c of clients) await c.close();
