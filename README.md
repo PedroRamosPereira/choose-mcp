@@ -194,6 +194,8 @@ Como cada backend opera:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | ambos | auto | `typesafe` ou `llm` |
 | `CHOOSE_THRESHOLD` | ambos | `0.6` | Confiança mínima antes de marcar `uncertain: true`, entre `0` e `1` |
+| `CHOOSE_CACHE_DIR` | ambos | | Diretório para cache em disco de decisões idênticas (desligado quando vazio) |
+| `CHOOSE_CACHE_TTL_MS` | ambos | `3600000` | Validade em milissegundos de cada entrada do cache em disco |
 | `TYPESAFE_API_KEY` | typesafe | | Chave da API TypeSafe (obrigatória no `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Versão do modelo Jev |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | URL base da API TypeSafe |
