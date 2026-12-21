@@ -72,7 +72,7 @@ Filter a list:
 
 ## Acting on the result
 
-- `single`: act on `choice`. If `choice` is `"none"`, say no option fits and ask.
+- `single`: act on `choice`. If `choice` is `"none"`, say no option fits and ask. If `margin` is small (starting point `0.15`, adjust per task), inspect `runnerUp` before acting because the top two options are close.
 - `multi`: keep `approved` (already sorted). Items in `doubtful` scored near 0.5.
 - `uncertain: true`: follow the rule the user configured. With no rule, do not proceed: show the options with their probabilities and wait for the user.
 - An error result means the backend failed or is not configured: tell the user, then decide without the tool.
