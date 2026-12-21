@@ -234,7 +234,7 @@ CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 O script consulta cada exemplo uma vez, busca o melhor `T` entre `0.25` e `5.0` por log-verossimilhança negativa e imprime a acurácia, o ECE de 5 faixas antes e depois, o `CHOOSE_LLM_TEMPERATURE` sugerido e uma tabela ligando `CHOOSE_THRESHOLD` (`0.5` a `0.9`) ao percentual de decisões automáticas e à acurácia delas. Escolha o menor limiar que entregue a acurácia desejada.
 
 - O `T` encontrado vale apenas para aquele modelo e formato de prompt. Recalibre se um dos dois mudar.
-- A calibração vale apenas para o modo `single`. As notas Sim/Não do modo `multi` nunca passam por `CHOOSE_LLM_TEMPERATURE`.
+- O ajuste de `CHOOSE_LLM_TEMPERATURE` vale apenas para o modo `single`. Para medir `CHOOSE_THRESHOLD` no modo `multi`, passe um JSONL com `"approved": [...]` (veja [`scripts/calib.multi.example.jsonl`](scripts/calib.multi.example.jsonl)): o script detecta o formato automaticamente (ou use `--mode multi`) e imprime precisão, recall, F1, ECE binário e a tabela de acurácia por limiar.
 - Se `T` cair na borda da faixa de busca (`0.25` ou `4.95+`), o script emite aviso: provavelmente faltam exemplos ou o modelo serve mal para a tarefa.
 
 ## Configuração por cliente
