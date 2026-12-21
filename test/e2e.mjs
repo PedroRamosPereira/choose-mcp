@@ -4,9 +4,11 @@ import fs from "node:fs";
 import assert from "node:assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { labelMass, scale } from "../dist/llm.js";
+import { labelMass, optionPermutations, scale } from "../dist/llm.js";
 
-// Unit: label mass and temperature scaling.
+// Unit: label mass, temperature scaling and option permutations.
+assert.deepEqual(optionPermutations(["a", "b", "c"], 3), [["a", "b", "c"], ["b", "c", "a"], ["c", "a", "b"]]);
+assert.deepEqual(optionPermutations(["a", "b"], 5), [["a", "b"], ["b", "a"]]);
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
 const t = (token, p) => ({ token, logprob: Math.log(p) });
 const m = labelMass([t(" A", 0.4), t("a", 0.1), t("**B", 0.3), t("The", 0.2)], ["A", "B"]);
@@ -20,6 +22,15 @@ const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), 
 function fakeChat(body) {
   if (body.model === "fail") return [401, { error: { message: "bad key" } }];
   if (body.model === "nologprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
+  if (body.model === "pos-bias") {
+    const top = lp([["A", 0.75], ["B", 0.25]]);
+    return [200, { choices: [{ message: { role: "assistant", content: "A" }, logprobs: { content: [{ token: "A", logprob: top[0].logprob, top_logprobs: top }] } }] }];
+  }
+  if (body.model === "stable-claude") {
+    const claudeIsA = body.messages.at(-1).content.includes("A) claude:");
+    const top = claudeIsA ? lp([["A", 0.85], ["B", 0.15]]) : lp([["B", 0.7], ["A", 0.3]]);
+    return [200, { choices: [{ message: { role: "assistant", content: top[0].token }, logprobs: { content: [{ token: top[0].token, logprob: top[0].logprob, top_logprobs: top }] } }] }];
+  }
   const prompt = body.messages.at(-1).content;
   const top = body.model === "chatty" ? lp([["Sure", 0.9], ["Here", 0.1]])
     : prompt.includes("Options:") ? lp([["A", 0.5], [" B", 0.3], ["The", 0.2]]) // 20% outside the labels
@@ -127,6 +138,24 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
 }
+
+// Option permutations: pure position bias averages to 50/50 and forces uncertain=true due to winner disagreement.
+{
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "pos-bias", CHOOSE_LLM_PERMUTATIONS: "2", ...LLM });
+  const s = await call({ ...SINGLE, threshold: 0.4 });
+  near(s.probabilities.codex, 0.5);
+  near(s.probabilities.claude, 0.5);
+  assert.equal(s.uncertain, true);
+}
+// Option permutations: consistent winner stays certain with averaged probability (0.7 + 0.85) / 2 = 0.775.
+{
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "stable-claude", CHOOSE_LLM_PERMUTATIONS: "2", ...LLM });
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "claude");
+  near(s.confidence, 0.775);
+  assert.equal(s.uncertain, false);
+}
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_PERMUTATIONS: "0", ...LLM }, SINGLE, /CHOOSE_LLM_PERMUTATIONS/);
 
 console.log("ok");
 for (const c of clients) await c.close();

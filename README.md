@@ -202,6 +202,7 @@ Como cada backend opera:
 | `CHOOSE_LLM_API_KEY` | llm | | Enviada como token Bearer quando definida |
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Temperature scaling pós-processamento para calibrar `single` (não é a temperatura de amostragem) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | Quando `> 0`, estima probabilidades amostrando `N` respostas se a API não devolver logprobs |
+| `CHOOSE_LLM_PERMUTATIONS` | llm | `1` | Número de permutações de ordem das opções no modo `single` (tira a média; marca `uncertain: true` se a vencedora mudar entre ordens; custo N× chamadas) |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Chamadas paralelas no modo `multi` |
 | `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Timeout por chamada em milissegundos |
 

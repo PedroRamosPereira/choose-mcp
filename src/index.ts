@@ -46,8 +46,8 @@ export async function choose(a: {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
-    const { choice, confidence, probabilities } = answers.q;
-    return { choice, confidence, probabilities, uncertain: confidence < a.threshold };
+    const { choice, confidence, probabilities, orderDisagreement } = answers.q;
+    return { choice, confidence, probabilities, uncertain: confidence < a.threshold || Boolean(orderDisagreement) };
   }
   const names = Object.keys(a.options);
   const qs = Object.fromEntries(
