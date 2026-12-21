@@ -59,7 +59,7 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   const steps: { token: string; top_logprobs: Top[] }[] | undefined = r.choices?.[0]?.logprobs?.content;
   if (steps?.length) {
     const step = steps.find((s) => norm(s.token) !== "") ?? steps[0]; // skip leading "**", "(", "\n"
-    return labelMass(step.top_logprobs, labels);
+    if (Array.isArray(step?.top_logprobs)) return labelMass(step.top_logprobs, labels);
   }
   if (!(SAMPLES > 0))
     throw new Error("The LLM API returned no logprobs. Use a server that exposes them (OpenAI non-reasoning models, vLLM, llama.cpp, Ollama >= 0.12.11) or set CHOOSE_LLM_SAMPLES (e.g. 5) to estimate by sampling.");
