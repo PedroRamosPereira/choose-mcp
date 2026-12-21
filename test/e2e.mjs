@@ -14,6 +14,8 @@ near(m.A, 0.5); near(m.B, 0.3); // variants merged, "The" left out
 near(scale(m, 1).A, 0.625); // renormalized among valid labels
 assert.ok(scale(m, 2).A < 0.625 && scale(m, 2).A > 0.5); // T > 1 flattens
 assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
+near(labelMass([t("* A", 0.5), t("- B", 0.3), t("> C", 0.2)], ["A", "B"]).A, 0.5);
+near(labelMass([t("* A", 0.5), t("- B", 0.3), t("The answer is A", 0.2)], ["A", "B"]).B, 0.3);
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
