@@ -1,10 +1,16 @@
 // End-to-end test: one fake server mimics the TypeSafe API and an OpenAI-compatible LLM; calls go through a real MCP client.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { labelMass, scale } from "../dist/llm.js";
+
+const runFile = promisify(execFile);
 
 // Unit: label mass and temperature scaling.
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
@@ -126,6 +132,54 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Golden calibration dataset validation + --baseline pass/fail + --report Markdown output.
+{
+  const golden = fs.readFileSync("scripts/calib.golden.jsonl", "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  assert.equal(golden.length, 50);
+  for (const row of golden) {
+    assert.ok(row.options && Object.keys(row.options).length >= 2);
+    assert.ok(row.answer in row.options);
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-guard-"));
+  const dataFile = path.join(dir, "d.jsonl");
+  const okBase = path.join(dir, "ok.json");
+  const strictBase = path.join(dir, "strict.json");
+  const reportFile = path.join(dir, "report.md");
+  try {
+    const lines = [
+      { context: "1", question: "Q?", options: { codex: "a", claude: "b" }, answer: "codex" },
+      { context: "2", question: "Q?", options: { codex: "a", claude: "b" }, answer: "codex" },
+    ];
+    fs.writeFileSync(dataFile, lines.map((x) => JSON.stringify(x)).join("\n") + "\n", "utf8");
+    fs.writeFileSync(okBase, JSON.stringify({ minAccuracy: 0.9, maxEce: 0.5, accuracyTolerance: 0.05, eceTolerance: 0.05 }), "utf8");
+    fs.writeFileSync(strictBase, JSON.stringify({ minAccuracy: 1, maxEce: 0.01, accuracyTolerance: 0, eceTolerance: 0 }), "utf8");
+
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", dataFile, "--baseline", okBase, "--report", reportFile], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /BASELINE PASS/);
+    const report = fs.readFileSync(reportFile, "utf8");
+    assert.match(report, /# Calibration report/);
+    assert.match(report, /\| CHOOSE_THRESHOLD \|/);
+
+    let failed = false;
+    try {
+      await runFile("node", ["scripts/calibrate.mjs", dataFile, "--baseline", strictBase], {
+        env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+        encoding: "utf8",
+      });
+    } catch (e) {
+      failed = true;
+      assert.match(String(e.stderr ?? ""), /BASELINE FAIL/);
+    }
+    assert.equal(failed, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("ok");
