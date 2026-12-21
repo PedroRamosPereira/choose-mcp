@@ -1,10 +1,16 @@
 // End-to-end test: one fake server mimics the TypeSafe API and an OpenAI-compatible LLM; calls go through a real MCP client.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { labelMass, scale } from "../dist/llm.js";
+
+const runFile = promisify(execFile);
 
 // Unit: label mass and temperature scaling.
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
@@ -126,6 +132,36 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Local decision log + choose_feedback + calibration directly from the log JSONL.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-log-"));
+  const logFile = path.join(dir, "decisions.jsonl");
+  try {
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LOG_PATH: logFile, ...LLM });
+    const c = clients.at(-1);
+    const toolNames = (await c.listTools()).tools.map((t) => t.name);
+    assert.deepEqual(toolNames, ["choose", "choose_feedback"]);
+
+    const d1 = await call(SINGLE);
+    assert.ok(d1.decisionId);
+    const fb1 = JSON.parse((await c.callTool({ name: "choose_feedback", arguments: { decisionId: d1.decisionId, correct: true } })).content[0].text);
+    assert.deepEqual(fb1, { recorded: true, decisionId: d1.decisionId });
+
+    const d2 = await call({ ...SINGLE, context: { task: "write docs" } });
+    const fb2 = JSON.parse((await c.callTool({ name: "choose_feedback", arguments: { correct: false, answer: "claude" } })).content[0].text);
+    assert.deepEqual(fb2, { recorded: true, decisionId: d2.decisionId });
+
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", logFile], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /examples: 2/);
+    assert.match(stdout, /Suggested: CHOOSE_LLM_TEMPERATURE=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("ok");

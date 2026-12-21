@@ -1,15 +1,19 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
 import { llm, type Question } from "./llm.js";
+import { findLastDecisionId, recordDecision, recordFeedback } from "./log.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const API = process.env.TYPESAFE_BASE_URL?.trim() || "https://api.typesafe.ai";
 const MODEL = process.env.JEV_MODEL?.trim() || "jev-latest";
 const DEFAULT_THRESHOLD = Number(process.env.CHOOSE_THRESHOLD?.trim() || 0.6);
 if (!(DEFAULT_THRESHOLD >= 0 && DEFAULT_THRESHOLD <= 1)) throw new Error("CHOOSE_THRESHOLD must be a number between 0 and 1");
+const LOG_PATH = process.env.CHOOSE_LOG_PATH?.trim() || "";
+let lastDecisionId: string | undefined;
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
 const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (process.env.TYPESAFE_API_KEY || !process.env.CHOOSE_LLM_MODEL ? "typesafe" : "llm");
 // Tool calls still fail with a clear error; this makes a broken install visible in the client's MCP logs right away.
@@ -111,16 +115,68 @@ server.registerTool(
       doubtful: z.array(z.string()).optional(),
       probabilities: z.record(z.string(), z.number()),
       uncertain: z.boolean(),
+      decisionId: z.string().optional(),
     },
   },
   async (args) => {
     try {
-      const r = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+      const base = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+      let r: Record<string, unknown> = base;
+      if (LOG_PATH) {
+        const decisionId = randomUUID();
+        lastDecisionId = decisionId;
+        recordDecision(LOG_PATH, {
+          id: decisionId,
+          mode: args.mode,
+          context: args.context,
+          question: args.question,
+          options: args.options,
+          ...base,
+        });
+        r = { ...base, decisionId };
+      }
       return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
     } catch (e) {
       return { isError: true, content: [{ type: "text", text: String(e) }] };
     }
   },
 );
+
+if (LOG_PATH) {
+  server.registerTool(
+    "choose_feedback",
+    {
+      title: "Record feedback on a decision",
+      description: "Record whether a previous local choose decision was right (stored only in CHOOSE_LOG_PATH for local calibration).",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      inputSchema: {
+        decisionId: z.string().min(1).optional(),
+        correct: z.boolean(),
+        answer: z.string().min(1).optional(),
+        note: z.string().optional(),
+      },
+      outputSchema: {
+        recorded: z.boolean(),
+        decisionId: z.string(),
+      },
+    },
+    async (args) => {
+      try {
+        const id = args.decisionId ?? lastDecisionId ?? findLastDecisionId(LOG_PATH);
+        if (!id) throw new Error("No decisionId provided and no prior decision found in CHOOSE_LOG_PATH.");
+        recordFeedback(LOG_PATH, {
+          id,
+          correct: args.correct,
+          ...(args.answer ? { answer: args.answer } : {}),
+          ...(args.note ? { note: args.note } : {}),
+        });
+        const r = { recorded: true, decisionId: id };
+        return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: String(e) }] };
+      }
+    },
+  );
+}
 
 await server.connect(new StdioServerTransport());

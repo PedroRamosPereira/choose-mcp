@@ -9,11 +9,31 @@ const file = process.argv[2];
 if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl"); process.exit(1); }
 if (!process.env.CHOOSE_LLM_MODEL) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
 
-const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l, i) => {
-  const r = JSON.parse(l);
-  assert.ok(r.options && r.answer in r.options, `line ${i + 1}: "answer" must be one of the options`);
-  return r;
-});
+const raw = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+const isLog = raw.some((r) => r.type === "decision" || r.type === "feedback");
+let rows;
+if (isLog) {
+  const decisions = new Map();
+  const feedback = new Map();
+  for (const r of raw) {
+    if (r.type === "decision" && r.mode === "single" && typeof r.id === "string") decisions.set(r.id, r);
+    if (r.type === "feedback" && typeof r.id === "string") feedback.set(r.id, r);
+  }
+  rows = [];
+  for (const [id, d] of decisions) {
+    const fb = feedback.get(id);
+    if (!fb) continue;
+    const answer = fb.answer ?? (fb.correct ? d.choice : undefined);
+    if (answer && d.options && answer in d.options) {
+      rows.push({ context: d.context, question: d.question, options: d.options, answer });
+    }
+  }
+} else {
+  rows = raw.map((r, i) => {
+    assert.ok(r.options && r.answer in r.options, `line ${i + 1}: "answer" must be one of the options`);
+    return r;
+  });
+}
 assert.ok(rows.length >= 2, "need at least 2 examples (50-200 recommended)");
 
 // One model call per example. Everything after this is arithmetic on the raw mass.
