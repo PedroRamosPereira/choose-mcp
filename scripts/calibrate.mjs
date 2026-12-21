@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import assert from "node:assert";
 import { massFor, scale } from "../dist/llm.js";
+import { evaluateConformal, evaluateIsotonicCV } from "./calib-methods.mjs";
 
 const file = process.argv[2];
 if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl"); process.exit(1); }
@@ -54,5 +55,35 @@ for (const thr of [0.5, 0.6, 0.7, 0.8, 0.9]) {
   const kept = data.filter((d) => { const p = scale(d.mass, best); return d.c * p[top(p)] >= thr; });
   const acc = kept.filter((d) => top(scale(d.mass, best)) === d.answer).length / (kept.length || 1);
   console.log(`${String(thr).padEnd(18)} ${(100 * kept.length / data.length).toFixed(0).padStart(7)}%  ${kept.length ? (100 * acc).toFixed(0) + "%" : "-"}`);
+}
+
+// Compare raw (T=1), temperature scaling (T=best) and isotonic calibration (PAVA).
+const rawEce = ece(1);
+const tempEce = ece(best);
+const rawPoints = data.map((d) => {
+  const p = scale(d.mass, 1), t = top(p);
+  return { score: d.c * p[t], correct: t === d.answer };
+});
+const iso = evaluateIsotonicCV(rawPoints);
+const methods = [
+  { name: "raw (T=1)", ece: rawEce },
+  { name: `temperature (T=${best})`, ece: tempEce },
+  { name: `isotonic (PAVA${iso.crossValidated ? ", 5-fold CV" : ", in-sample"})`, ece: iso.ece },
+];
+const winner = methods.reduce((a, b) => (b.ece < a.ece ? b : a));
+console.log("\nCalibration comparison (ECE, lower is better):");
+for (const m of methods) console.log(`  ${m.name.padEnd(32)} ECE=${m.ece.toFixed(3)}`);
+console.log(`Winner on ECE: ${winner.name}`);
+
+// Conformal prediction sets: mark uncertain whenever the plausible set size != 1.
+const conformalExamples = data.map((d) => ({ probs: scale(d.mass, best), c: d.c, answer: d.answer }));
+console.log("\nConformal prediction sets (uncertain when |set| != 1):");
+console.log("alpha  cutoff(1-q)  coverage  automatic  accuracy among automatic");
+for (const alpha of [0.05, 0.1, 0.2]) {
+  const r = evaluateConformal(conformalExamples, alpha);
+  const accStr = r.automaticAccuracy === null ? "-" : `${(100 * r.automaticAccuracy).toFixed(0)}%`;
+  console.log(
+    `${alpha.toFixed(2).padEnd(7)}${r.cutoff.toFixed(3).padEnd(13)}${(100 * r.coverage).toFixed(0).padStart(7)}%  ${(100 * r.automaticRate).toFixed(0).padStart(8)}%  ${accStr}`,
+  );
 }
 console.log("\nThis T is valid for this model + prompt. Recalibrate if either changes.");
