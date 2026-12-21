@@ -4,9 +4,13 @@ import fs from "node:fs";
 import assert from "node:assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { labelMass, scale } from "../dist/llm.js";
+import { labelMass, scale, shouldStopEarly } from "../dist/llm.js";
 
-// Unit: label mass and temperature scaling.
+// Unit: label mass, temperature scaling and early stopping.
+assert.equal(shouldStopEarly({ A: 2, B: 0 }, 2, 5), true); // unanimous after 2
+assert.equal(shouldStopEarly({ A: 1, B: 1 }, 2, 5), false); // split
+assert.equal(shouldStopEarly({ A: 3, B: 1 }, 4, 5), true); // unbeatable majority
+assert.equal(shouldStopEarly({ A: 1, B: 0 }, 1, 5), false); // below minRuns
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
 const t = (token, p) => ({ token, logprob: Math.log(p) });
 const m = labelMass([t(" A", 0.4), t("a", 0.1), t("**B", 0.3), t("The", 0.2)], ["A", "B"]);
@@ -17,9 +21,19 @@ assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
+let sampleCalls = 0;
+
 function fakeChat(body) {
   if (body.model === "fail") return [401, { error: { message: "bad key" } }];
-  if (body.model === "nologprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
+  if (body.model === "nologprobs") {
+    if (!body.logprobs) sampleCalls++;
+    return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
+  }
+  if (body.model === "split-samples") {
+    if (body.logprobs) return [200, { choices: [{ message: { role: "assistant", content: "A" }, logprobs: null }] }];
+    const token = sampleCalls++ % 2 === 0 ? "A" : "B";
+    return [200, { choices: [{ message: { role: "assistant", content: token }, logprobs: null }] }];
+  }
   const prompt = body.messages.at(-1).content;
   const top = body.model === "chatty" ? lp([["Sure", 0.9], ["Here", 0.1]])
     : prompt.includes("Options:") ? lp([["A", 0.5], [" B", 0.3], ["The", 0.2]]) // 20% outside the labels
@@ -122,10 +136,30 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
 
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
+  sampleCalls = 0;
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
+  assert.equal(sampleCalls, 3);
   near(s.confidence, 1);
+}
+
+// Early stop enabled: unanimous model stops after 2 samples instead of 7; split model runs all 7.
+{
+  sampleCalls = 0;
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "7", CHOOSE_LLM_EARLY_STOP: "1", ...LLM });
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "claude");
+  assert.equal(sampleCalls, 2);
+  near(s.confidence, 1);
+}
+{
+  sampleCalls = 0;
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "split-samples", CHOOSE_LLM_SAMPLES: "7", CHOOSE_LLM_EARLY_STOP: "1", ...LLM });
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "codex");
+  assert.equal(sampleCalls, 7);
+  near(s.confidence, 4 / 7);
 }
 
 console.log("ok");
