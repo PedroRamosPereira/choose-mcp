@@ -20,6 +20,8 @@ const norm = (s: string) => (s.trim().split(/\s+/)[0] ?? "").replace(/^[^\p{L}\p
 export function labelMass(top: Top[], labels: string[]): Record<string, number> {
   const mass: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
   for (const t of top) {
+    if (typeof t?.token !== "string" || typeof t.logprob !== "number" || Number.isNaN(t.logprob) || t.logprob === Infinity)
+      throw new Error("Invalid top_logprobs entry: expected string token and finite or -Infinity logprob");
     const l = labels.find((x) => x.toLowerCase() === norm(t.token));
     if (l) mass[l] += Math.exp(t.logprob);
   }
