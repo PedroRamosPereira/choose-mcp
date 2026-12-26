@@ -1,10 +1,17 @@
 // End-to-end test: one fake server mimics the TypeSafe API and an OpenAI-compatible LLM; calls go through a real MCP client.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { labelMass, scale } from "../dist/llm.js";
+import { evaluateConformal, fitIsotonic, predictIsotonic } from "../scripts/calib-methods.mjs";
+
+const runFile = promisify(execFile);
 
 // Unit: label mass and temperature scaling.
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
@@ -129,6 +136,49 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Conformal prediction sets & isotonic calibration (PAVA) unit + script check.
+{
+  const blocks = fitIsotonic([
+    { score: 0.2, correct: true },
+    { score: 0.4, correct: false },
+    { score: 0.8, correct: true },
+  ]);
+  assert.ok(predictIsotonic(blocks, 0.2) <= predictIsotonic(blocks, 0.4));
+  assert.ok(predictIsotonic(blocks, 0.4) <= predictIsotonic(blocks, 0.8));
+  near(predictIsotonic(blocks, 0.3), 0.5); // pooled violators (1,0) -> 0.5
+
+  const conf = evaluateConformal([
+    { probs: { a: 0.9, b: 0.1 }, c: 1, answer: "a" },
+    { probs: { a: 0.85, b: 0.15 }, c: 1, answer: "a" },
+    { probs: { a: 0.55, b: 0.45 }, c: 1, answer: "b" },
+    { probs: { a: 0.95, b: 0.05 }, c: 1, answer: "a" },
+  ], 0.2);
+  assert.ok(conf.cutoff >= 0 && conf.cutoff <= 1);
+  assert.ok(conf.coverage >= 0 && conf.coverage <= 1);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-calib-"));
+  const file = path.join(dir, "calib.jsonl");
+  try {
+    const lines = [
+      { context: "1", question: "Q?", options: { codex: "a", claude: "b" }, answer: "codex" },
+      { context: "2", question: "Q?", options: { codex: "a", claude: "b" }, answer: "codex" },
+      { context: "3", question: "Q?", options: { codex: "a", claude: "b" }, answer: "claude" },
+      { context: "4", question: "Q?", options: { codex: "a", claude: "b" }, answer: "codex" },
+    ];
+    fs.writeFileSync(file, lines.map((x) => JSON.stringify(x)).join("\n") + "\n", "utf8");
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", file], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /Calibration comparison \(ECE/);
+    assert.match(stdout, /isotonic \(PAVA/);
+    assert.match(stdout, /Winner on ECE:/);
+    assert.match(stdout, /Conformal prediction sets/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("ok");
