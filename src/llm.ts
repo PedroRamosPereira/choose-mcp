@@ -8,6 +8,7 @@ const MODEL = process.env.CHOOSE_LLM_MODEL;
 const KEY = process.env.CHOOSE_LLM_API_KEY;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
+const PERMUTATIONS = Number(process.env.CHOOSE_LLM_PERMUTATIONS?.trim() || 1);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
 const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS?.trim() || 60000);
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -71,21 +72,57 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
 }
 
-// Raw (uncalibrated) mass per option name, or per "Yes"/"No" for noul.
-export async function massFor(ctx: string, q: Question): Promise<Record<string, number>> {
-  if (q.type === "noul") return ask(`Context:\n${ctx}\n\n${q.instructions}\nAnswer Yes or No.`, ["Yes", "No"]);
+// Deterministic distinct option orderings: cyclic rotations first, then reversed rotations if more are requested.
+export function optionPermutations(names: string[], count: number): string[][] {
+  if (count <= 1 || names.length <= 1) return [[...names]];
+  const out: string[][] = [];
+  const seen = new Set<string>();
+  const add = (order: string[]) => {
+    const key = order.join("\0");
+    if (!seen.has(key) && out.length < count) {
+      seen.add(key);
+      out.push(order);
+    }
+  };
+  for (let shift = 0; shift < names.length && out.length < count; shift++) {
+    add([...names.slice(shift), ...names.slice(0, shift)]);
+  }
+  const rev = [...names].reverse();
+  for (let shift = 0; shift < rev.length && out.length < count; shift++) {
+    add([...rev.slice(shift), ...rev.slice(0, shift)]);
+  }
+  return out;
+}
+
+async function askChoiceOrder(ctx: string, instructions: string, criteria: Record<string, string>, order: string[]): Promise<Record<string, number>> {
+  const labels = order.map((_, i) => LETTERS[i]);
+  const list = order.map((n, i) => `${labels[i]}) ${n}: ${criteria[n]}`).join("\n");
+  const prompt = `Context:\n${ctx}\n\nQuestion: ${instructions}\n\nOptions:\n${list}\n\nAnswer with the letter (A-${labels[labels.length - 1]}) of the best option.`;
+  const byLetter = await ask(prompt, labels);
+  return Object.fromEntries(order.map((n, i) => [n, byLetter[labels[i]]]));
+}
+
+async function massWithOrderCheck(ctx: string, q: Question): Promise<{ mass: Record<string, number>; orderDisagreement: boolean }> {
+  if (q.type === "noul") return { mass: await ask(`Context:\n${ctx}\n\n${q.instructions}\nAnswer Yes or No.`, ["Yes", "No"]), orderDisagreement: false };
+  if (!Number.isInteger(PERMUTATIONS) || PERMUTATIONS < 1) throw new Error("CHOOSE_LLM_PERMUTATIONS must be an integer >= 1");
   const criteria = q.criteria ?? {};
   const names = Object.keys(criteria);
   if (names.length > LETTERS.length)
     throw new Error(`mode "single" supports up to ${LETTERS.length} options with the llm backend (got ${names.length}). Use mode "multi" or CHOOSE_BACKEND=typesafe.`);
-  const labels = names.map((_, i) => LETTERS[i]);
-  const list = names.map((n, i) => `${labels[i]}) ${n}: ${criteria[n]}`).join("\n");
-  const prompt = `Context:\n${ctx}\n\nQuestion: ${q.instructions}\n\nOptions:\n${list}\n\nAnswer with the letter (A-${labels[labels.length - 1]}) of the best option.`;
-  const byLetter = await ask(prompt, labels);
-  return Object.fromEntries(names.map((n, i) => [n, byLetter[labels[i]]]));
+  const orders = optionPermutations(names, PERMUTATIONS);
+  if (orders.length === 1) return { mass: await askChoiceOrder(ctx, q.instructions, criteria, orders[0]), orderDisagreement: false };
+  const runs = await pool(orders, CONCURRENCY, (order) => askChoiceOrder(ctx, q.instructions, criteria, order));
+  const winners = new Set(runs.map((m) => names.reduce((a, b) => (m[b] > m[a] ? b : a))));
+  const avg = Object.fromEntries(names.map((n) => [n, runs.reduce((s, m) => s + m[n], 0) / runs.length]));
+  return { mass: avg, orderDisagreement: winners.size > 1 };
 }
 
-function toAnswer(q: Question, mass: Record<string, number>) {
+// Raw (uncalibrated) mass per option name, or per "Yes"/"No" for noul.
+export async function massFor(ctx: string, q: Question): Promise<Record<string, number>> {
+  return (await massWithOrderCheck(ctx, q)).mass;
+}
+
+function toAnswer(q: Question, mass: Record<string, number>, orderDisagreement = false) {
   const coverage = Math.min(1, Object.values(mass).reduce((s, v) => s + v, 0));
   if (coverage < 1e-6) throw new Error("The LLM answered outside the allowed labels. Use an instruct model or disable thinking.");
   // Mass outside the labels means the model wanted to say something else: count it as doubt.
@@ -93,7 +130,7 @@ function toAnswer(q: Question, mass: Record<string, number>) {
   if (q.type === "noul") return { noul: coverage * scale(mass, 1).Yes + (1 - coverage) * 0.5 };
   const p = scale(mass, TEMP);
   const choice = Object.keys(p).reduce((a, b) => (p[b] > p[a] ? b : a));
-  return { choice, confidence: p[choice] * coverage, probabilities: p };
+  return { choice, confidence: p[choice] * coverage, probabilities: p, ...(orderDisagreement ? { orderDisagreement: true } : {}) };
 }
 
 // ponytail: tiny worker pool, no queue library.
@@ -113,7 +150,11 @@ async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): P
 export async function llm(state: unknown, questions: Record<string, Question>): Promise<{ answers: Record<string, any> }> {
   if (!MODEL) throw new Error("CHOOSE_LLM_MODEL is not set. Example: CHOOSE_LLM_MODEL=qwen2.5:7b-instruct (Ollama) or CHOOSE_LLM_MODEL=gpt-4.1-mini with CHOOSE_LLM_BASE_URL=https://api.openai.com/v1.");
   if (!Number.isFinite(TEMP) || !(TEMP > 0)) throw new Error("CHOOSE_LLM_TEMPERATURE must be a finite number > 0");
+  if (!Number.isInteger(PERMUTATIONS) || PERMUTATIONS < 1) throw new Error("CHOOSE_LLM_PERMUTATIONS must be an integer >= 1");
   const ctx = typeof state === "string" ? state : JSON.stringify(state, null, 2);
-  const entries = await pool(Object.entries(questions), CONCURRENCY, async ([k, q]) => [k, toAnswer(q, await massFor(ctx, q))] as const);
+  const entries = await pool(Object.entries(questions), CONCURRENCY, async ([k, q]) => {
+    const { mass, orderDisagreement } = await massWithOrderCheck(ctx, q);
+    return [k, toAnswer(q, mass, orderDisagreement)] as const;
+  });
   return { answers: Object.fromEntries(entries) };
 }
