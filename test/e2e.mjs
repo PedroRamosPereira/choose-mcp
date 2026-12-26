@@ -2,8 +2,8 @@
 import http from "node:http";
 import fs from "node:fs";
 import assert from "node:assert";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { labelMass, scale } from "../dist/llm.js";
 
 // Unit: label mass and temperature scaling.
@@ -129,6 +129,48 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// MCP 2026-07-28 client: server/discover, fixed tools/list order with cacheHints and outputSchema.
+{
+  const modern = new Client({ name: "test-2026", version: "0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await modern.connect(new StdioClientTransport({
+    command: "node",
+    args: ["dist/index.js"],
+    env: { ...clean, CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
+  }));
+  clients.push(modern);
+
+  const disc = modern.getDiscoverResult();
+  assert.ok(disc?.supportedVersions.includes("2026-07-28"));
+  assert.equal(disc.resultType, "complete");
+  assert.equal(modern.getServerVersion()?.name, "choose");
+  assert.equal(modern.getServerVersion()?.version, JSON.parse(fs.readFileSync("package.json")).version);
+  assert.match(disc.instructions ?? "", /without the user asking/);
+  assert.equal(disc.ttlMs, 300_000);
+  assert.equal(disc.cacheScope, "public");
+
+  const list1 = await modern.listTools();
+  const list2 = await modern.listTools();
+  assert.deepEqual(list1.tools.map((t) => t.name), ["choose"]);
+  assert.deepEqual(list2.tools.map((t) => t.name), list1.tools.map((t) => t.name));
+  assert.equal(list1.ttlMs, 300_000);
+  assert.equal(list1.cacheScope, "public");
+  assert.ok(list1.tools[0].outputSchema);
+
+  const res = await modern.callTool({ name: "choose", arguments: SINGLE });
+  assert.equal(res.isError, undefined);
+  assert.equal(res.structuredContent?.choice, "codex");
+
+  // Auto negotiation also selects 2026-07-28.
+  const autoClient = new Client({ name: "test-auto", version: "0" }, { versionNegotiation: { mode: "auto" } });
+  await autoClient.connect(new StdioClientTransport({
+    command: "node",
+    args: ["dist/index.js"],
+    env: { ...clean, CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
+  }));
+  clients.push(autoClient);
+  assert.ok(autoClient.getDiscoverResult()?.supportedVersions.includes("2026-07-28"));
 }
 
 console.log("ok");

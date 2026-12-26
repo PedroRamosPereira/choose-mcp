@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createRequire } from "node:module";
 import { z } from "zod";
 import { llm, type Question } from "./llm.js";
@@ -89,38 +89,51 @@ Do NOT call it when there is only one reasonable option, the user already decide
 
 Put every fact the decision needs in "context" (JSON with named fields), write distinct option descriptions and add a "none" option when nothing may fit. If the result has uncertain=true, follow your configured rule; with no rule, show the options and probabilities to the user and wait.`;
 
-const server = new McpServer({ name: "choose", version }, { instructions: INSTRUCTIONS });
-
-server.registerTool(
-  "choose",
-  {
-    title: "Choose between options",
-    description: DESCRIPTION,
-    annotations: { readOnlyHint: true, openWorldHint: true },
-    inputSchema: {
-      context: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
-      question: z.string().min(1),
-      options: z.record(z.string(), z.string()).refine((o) => Object.keys(o).length >= 2 && Object.keys(o).length <= 255, "2 to 255 options"),
-      mode: z.enum(["single", "multi"]).default("single"),
-      threshold: z.number().min(0).max(1).optional(),
+function createServer() {
+  const server = new McpServer(
+    { name: "choose", version },
+    {
+      instructions: INSTRUCTIONS,
+      cacheHints: {
+        "server/discover": { ttlMs: 300_000, cacheScope: "public" },
+        "tools/list": { ttlMs: 300_000, cacheScope: "public" },
+      },
     },
-    outputSchema: {
-      choice: z.string().optional(),
-      confidence: z.number().optional(),
-      approved: z.array(z.string()).optional(),
-      doubtful: z.array(z.string()).optional(),
-      probabilities: z.record(z.string(), z.number()),
-      uncertain: z.boolean(),
-    },
-  },
-  async (args) => {
-    try {
-      const r = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
-      return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
-    } catch (e) {
-      return { isError: true, content: [{ type: "text", text: String(e) }] };
-    }
-  },
-);
+  );
 
-await server.connect(new StdioServerTransport());
+  server.registerTool(
+    "choose",
+    {
+      title: "Choose between options",
+      description: DESCRIPTION,
+      annotations: { readOnlyHint: true, openWorldHint: true },
+      inputSchema: {
+        context: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
+        question: z.string().min(1),
+        options: z.record(z.string(), z.string()).refine((o) => Object.keys(o).length >= 2 && Object.keys(o).length <= 255, "2 to 255 options"),
+        mode: z.enum(["single", "multi"]).default("single"),
+        threshold: z.number().min(0).max(1).optional(),
+      },
+      outputSchema: {
+        choice: z.string().optional(),
+        confidence: z.number().optional(),
+        approved: z.array(z.string()).optional(),
+        doubtful: z.array(z.string()).optional(),
+        probabilities: z.record(z.string(), z.number()),
+        uncertain: z.boolean(),
+      },
+    },
+    async (args) => {
+      try {
+        const r = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+        return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: String(e) }] };
+      }
+    },
+  );
+
+  return server;
+}
+
+serveStdio(createServer);

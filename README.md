@@ -332,7 +332,7 @@ choose-mcp/
 
 ## Decisões técnicas
 
-- As dependências de runtime ficam em dois pacotes (`@modelcontextprotocol/sdk` e `zod`), usando `fetch` e `AbortSignal.timeout` nativos do Node.
+- As dependências de runtime ficam em dois pacotes (`@modelcontextprotocol/server` v2 e `zod`), com suporte nativo à revisão MCP `2026-07-28` (`server/discover`, `ttlMs` e `cacheScope`) mantendo compatibilidade com clientes da revisão `2025-11-25`, usando `fetch` e `AbortSignal.timeout` nativos do Node.
 - Os backends seguem a mesma assinatura de função, escolhida por um único `if`, sem camada de abstração extra. `src/llm.ts` fica em arquivo separado porque `src/index.ts` conecta o servidor stdio ao ser importado, o que impediria testar `labelMass` e `scale` isoladamente.
 - O Zod valida a entrada antes de qualquer chamada externa (2 a 255 opções e limiar entre `0` e `1`). Um `CHOOSE_THRESHOLD` inválido derruba o processo na partida em vez de desativar `uncertain` em silêncio.
 - A massa de logprob fora dos rótulos permitidos entra como sinal de incerteza em vez de ser descartada na renormalização, então a saída dispensa campos extras.
