@@ -1,10 +1,16 @@
 // End-to-end test: one fake server mimics the TypeSafe API and an OpenAI-compatible LLM; calls go through a real MCP client.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { labelMass, scale } from "../dist/llm.js";
+
+const runFile = promisify(execFile);
 
 // Unit: label mass and temperature scaling.
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
@@ -129,6 +135,30 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Calibrating "multi" mode with approved lists.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-multi-calib-"));
+  const file = path.join(dir, "multi.jsonl");
+  try {
+    const lines = [
+      { context: "x", question: "Relevant?", options: { a: "1", b: "2", c: "3" }, approved: ["a", "b"] },
+      { context: "y", question: "Relevant?", options: { a: "1", b: "2", c: "3" }, approved: ["a"] },
+    ];
+    fs.writeFileSync(file, lines.map((x) => JSON.stringify(x)).join("\n") + "\n", "utf8");
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", file], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /mode: multi/);
+    assert.match(stdout, /examples: 2 \(6 option decisions\)/);
+    assert.match(stdout, /precision=.*recall=.*F1=/);
+    assert.match(stdout, /ECE \(Yes\/No\):/);
+    assert.match(stdout, /CHOOSE_THRESHOLD/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("ok");
