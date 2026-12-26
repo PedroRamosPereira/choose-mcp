@@ -122,6 +122,8 @@ await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
   { ...SINGLE, options: Object.fromEntries(Array.from({ length: 27 }, (_, i) => [`o${i}`, "x"])) }, /up to 26/);
 await fails({}, SINGLE, /CHOOSE_LLM_MODEL/);
 await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
+for (const v of ["-3", "abc", "2.5", "Infinity"])
+  await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: v, ...LLM }, SINGLE, /CHOOSE_LLM_SAMPLES/);
 
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
