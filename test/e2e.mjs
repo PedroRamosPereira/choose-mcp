@@ -122,6 +122,10 @@ await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
   { ...SINGLE, options: Object.fromEntries(Array.from({ length: 27 }, (_, i) => [`o${i}`, "x"])) }, /up to 26/);
 await fails({}, SINGLE, /CHOOSE_LLM_MODEL/);
 await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
+await fails({ CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /TYPESAFE_API_KEY/);
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /CHOOSE_LLM_MODEL/);
+await fails({ CHOOSE_BACKEND: "typesafe", TYPESAFE_API_KEY: "   ", TYPESAFE_BASE_URL: BASE }, SINGLE, /TYPESAFE_API_KEY/);
+assert.equal((await (await connect({ TYPESAFE_API_KEY: "   ", CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
