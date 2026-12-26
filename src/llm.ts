@@ -113,6 +113,7 @@ async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): P
 export async function llm(state: unknown, questions: Record<string, Question>): Promise<{ answers: Record<string, any> }> {
   if (!MODEL) throw new Error("CHOOSE_LLM_MODEL is not set. Example: CHOOSE_LLM_MODEL=qwen2.5:7b-instruct (Ollama) or CHOOSE_LLM_MODEL=gpt-4.1-mini with CHOOSE_LLM_BASE_URL=https://api.openai.com/v1.");
   if (!Number.isFinite(TEMP) || !(TEMP > 0)) throw new Error("CHOOSE_LLM_TEMPERATURE must be a finite number > 0");
+  if (!Number.isInteger(CONCURRENCY) || CONCURRENCY < 1) throw new Error("CHOOSE_LLM_CONCURRENCY must be a positive whole number");
   const ctx = typeof state === "string" ? state : JSON.stringify(state, null, 2);
   const entries = await pool(Object.entries(questions), CONCURRENCY, async ([k, q]) => [k, toAnswer(q, await massFor(ctx, q))] as const);
   return { answers: Object.fromEntries(entries) };
