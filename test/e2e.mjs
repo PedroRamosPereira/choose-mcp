@@ -73,7 +73,8 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   assert.equal(tool.annotations?.readOnlyHint, true);
   assert.match(tool.description, /^Route, delegate/);
   const single = await call(SINGLE);
-  assert.deepEqual([single.choice, single.uncertain], ["codex", true]);
+  assert.deepEqual([single.choice, single.runnerUp, single.uncertain], ["codex", "claude", true]);
+  near(single.margin, 0.1);
   assert.deepEqual((await raw(SINGLE)).structuredContent, single);
   const multi = await call(MULTI);
   assert.deepEqual(multi.approved, ["a", "b"]);
@@ -86,7 +87,9 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "codex");
+  assert.equal(s.runnerUp, "claude");
   near(s.probabilities.codex, 0.625);
+  near(s.margin, 0.25); // 0.625 - 0.375
   near(s.confidence, 0.5); // 0.625 * coverage 0.8
   assert.equal(s.uncertain, true);
   const mu = await call(MULTI);

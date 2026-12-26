@@ -46,8 +46,22 @@ export async function choose(a: {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
-    const { choice, confidence, probabilities } = answers.q;
-    return { choice, confidence, probabilities, uncertain: confidence < a.threshold };
+    const { choice, confidence, probabilities } = answers.q as {
+      choice: string;
+      confidence: number;
+      probabilities: Record<string, number>;
+    };
+    const runnerUp = Object.keys(probabilities)
+      .filter((k) => k !== choice)
+      .sort((x, y) => (probabilities[y] ?? 0) - (probabilities[x] ?? 0))[0];
+    const margin = runnerUp !== undefined ? Math.max(0, (probabilities[choice] ?? 0) - (probabilities[runnerUp] ?? 0)) : undefined;
+    return {
+      choice,
+      confidence,
+      ...(runnerUp !== undefined ? { runnerUp, margin } : {}),
+      probabilities,
+      uncertain: confidence < a.threshold,
+    };
   }
   const names = Object.keys(a.options);
   const qs = Object.fromEntries(
@@ -71,10 +85,10 @@ INPUT
 - threshold (optional): minimum confidence, 0 to 1.
 
 OUTPUT (JSON)
-- mode "single": {choice, confidence, probabilities, uncertain}
+- mode "single": {choice, confidence, runnerUp, margin, probabilities, uncertain}
 - mode "multi": {approved (sorted), probabilities, doubtful, uncertain}
 
-WHEN uncertain = true: follow the uncertainty rule configured for you (decide alone, escalate, etc.). If no rule is configured, DO NOT proceed: show the options and probabilities to the user and wait for their answer.`;
+WHEN uncertain = true: follow the uncertainty rule configured for you (decide alone, escalate, etc.). If no rule is configured, DO NOT proceed: show the options and probabilities to the user and wait for their answer. When margin is small (e.g. < 0.15), consider runnerUp carefully before acting.`;
 
 // Sent in the MCP handshake; clients put it in the model's system prompt even when tool schemas are deferred.
 const INSTRUCTIONS = `choose-mcp turns "which of these options?" decisions into one call that returns probabilities and an uncertainty flag.
@@ -107,6 +121,8 @@ server.registerTool(
     outputSchema: {
       choice: z.string().optional(),
       confidence: z.number().optional(),
+      runnerUp: z.string().optional(),
+      margin: z.number().optional(),
       approved: z.array(z.string()).optional(),
       doubtful: z.array(z.string()).optional(),
       probabilities: z.record(z.string(), z.number()),
