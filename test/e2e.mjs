@@ -1,6 +1,8 @@
 // End-to-end test: one fake server mimics the TypeSafe API and an OpenAI-compatible LLM; calls go through a real MCP client.
 import http from "node:http";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import assert from "node:assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -17,7 +19,10 @@ assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
+let chatCalls = 0;
+
 function fakeChat(body) {
+  chatCalls++;
   if (body.model === "fail") return [401, { error: { message: "bad key" } }];
   if (body.model === "nologprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
   const prompt = body.messages.at(-1).content;
@@ -129,6 +134,32 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Disk decision cache: identical calls reuse the cached decision until TTL expires.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-cache-"));
+  try {
+    chatCalls = 0;
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_CACHE_DIR: dir, CHOOSE_CACHE_TTL_MS: "60000", ...LLM });
+    const first = await call({ ...SINGLE, context: { a: 1, b: 2 } });
+    assert.equal(chatCalls, 1);
+    const second = await call({ ...SINGLE, context: { b: 2, a: 1 } });
+    assert.equal(chatCalls, 1);
+    assert.deepEqual(second, first);
+    await call({ ...SINGLE, context: { a: 1, b: 3 } });
+    assert.equal(chatCalls, 2);
+
+    chatCalls = 0;
+    const short = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_CACHE_DIR: dir, CHOOSE_CACHE_TTL_MS: "50", ...LLM });
+    await short.call({ ...SINGLE, context: { ttl: "test" } });
+    assert.equal(chatCalls, 1);
+    await new Promise((r) => setTimeout(r, 80));
+    await short.call({ ...SINGLE, context: { ttl: "test" } });
+    assert.equal(chatCalls, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 console.log("ok");

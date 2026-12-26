@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createRequire } from "node:module";
 import { z } from "zod";
+import { cacheKey, readCache, writeCache } from "./cache.js";
 import { llm, type Question } from "./llm.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
@@ -10,6 +11,10 @@ const API = process.env.TYPESAFE_BASE_URL?.trim() || "https://api.typesafe.ai";
 const MODEL = process.env.JEV_MODEL?.trim() || "jev-latest";
 const DEFAULT_THRESHOLD = Number(process.env.CHOOSE_THRESHOLD?.trim() || 0.6);
 if (!(DEFAULT_THRESHOLD >= 0 && DEFAULT_THRESHOLD <= 1)) throw new Error("CHOOSE_THRESHOLD must be a number between 0 and 1");
+const CACHE_DIR = process.env.CHOOSE_CACHE_DIR?.trim() || "";
+const CACHE_TTL_MS = Number(process.env.CHOOSE_CACHE_TTL_MS?.trim() || 3600000);
+if (CACHE_DIR && (!Number.isFinite(CACHE_TTL_MS) || !(CACHE_TTL_MS > 0)))
+  throw new Error("CHOOSE_CACHE_TTL_MS must be a finite number > 0");
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
 const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (process.env.TYPESAFE_API_KEY || !process.env.CHOOSE_LLM_MODEL ? "typesafe" : "llm");
 // Tool calls still fail with a clear error; this makes a broken install visible in the client's MCP logs right away.
@@ -42,23 +47,43 @@ export async function choose(a: {
   mode: "single" | "multi";
   threshold: number;
 }) {
+  const key = CACHE_DIR
+    ? cacheKey({
+        backend: BACKEND,
+        model: BACKEND === "typesafe" ? MODEL : (process.env.CHOOSE_LLM_MODEL?.trim() ?? ""),
+        temperature: BACKEND === "llm" ? (process.env.CHOOSE_LLM_TEMPERATURE?.trim() || "1") : "",
+        mode: a.mode,
+        threshold: a.threshold,
+        context: a.context,
+        question: a.question,
+        options: a.options,
+      })
+    : "";
+  if (key) {
+    const hit = readCache<Record<string, unknown>>(CACHE_DIR, key);
+    if (hit) return hit;
+  }
+  let result: Record<string, unknown>;
   if (a.mode === "single") {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
     const { choice, confidence, probabilities } = answers.q;
-    return { choice, confidence, probabilities, uncertain: confidence < a.threshold };
+    result = { choice, confidence, probabilities, uncertain: confidence < a.threshold };
+  } else {
+    const names = Object.keys(a.options);
+    const qs = Object.fromEntries(
+      names.map((n, i) => [`o${i}`, { type: "noul" as const, instructions: `${a.question}\nOption under review: "${n}": ${a.options[n]}. Does this option fit?` }]),
+    );
+    const { answers } = await engine()(a.context, qs);
+    const probabilities = Object.fromEntries(names.map((n, i) => [n, answers[`o${i}`].noul as number]));
+    const approved = names.filter((n) => probabilities[n] >= 0.5).sort((x, y) => probabilities[y] - probabilities[x]);
+    // Noul near 0.5 = real doubt between yes and no. With threshold 0.6, doubtful = between 0.4 and 0.6.
+    const doubtful = names.filter((n) => probabilities[n] > 1 - a.threshold && probabilities[n] < a.threshold);
+    result = { approved, probabilities, doubtful, uncertain: doubtful.length > 0 };
   }
-  const names = Object.keys(a.options);
-  const qs = Object.fromEntries(
-    names.map((n, i) => [`o${i}`, { type: "noul" as const, instructions: `${a.question}\nOption under review: "${n}": ${a.options[n]}. Does this option fit?` }]),
-  );
-  const { answers } = await engine()(a.context, qs);
-  const probabilities = Object.fromEntries(names.map((n, i) => [n, answers[`o${i}`].noul as number]));
-  const approved = names.filter((n) => probabilities[n] >= 0.5).sort((x, y) => probabilities[y] - probabilities[x]);
-  // Noul near 0.5 = real doubt between yes and no. With threshold 0.6, doubtful = between 0.4 and 0.6.
-  const doubtful = names.filter((n) => probabilities[n] > 1 - a.threshold && probabilities[n] < a.threshold);
-  return { approved, probabilities, doubtful, uncertain: doubtful.length > 0 };
+  if (key) writeCache(CACHE_DIR, key, result, CACHE_TTL_MS);
+  return result;
 }
 
 const DESCRIPTION = `Route, delegate, classify, rank or filter: pick between known options and get a probability for each plus an uncertainty flag (backend: TypeSafe's Jev model or any OpenAI-compatible LLM). Use it whenever you need to decide between known options based on context: route a task to an agent, pick the right effort level or model for a task, pick the best result among several, filter the relevant items from a list, or any other "which of these options" decision. Use it at any step where you spot that need, not only at the orchestrator step.
