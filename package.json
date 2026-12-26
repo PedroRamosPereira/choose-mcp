@@ -29,7 +29,8 @@
     "build": "tsc",
     "prepublishOnly": "npm run build",
     "test": "npm run build && node test/e2e.mjs",
-    "calibrate": "npm run build && node scripts/calibrate.mjs"
+    "calibrate": "npm run build && node scripts/calibrate.mjs",
+    "bench:cache": "npm run build && node scripts/bench-multi-cache.mjs"
   },
   "engines": {
     "node": ">=22"

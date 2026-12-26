@@ -2,9 +2,12 @@
 import http from "node:http";
 import fs from "node:fs";
 import assert from "node:assert";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+const runFile = promisify(execFile);
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { labelMass, scale } from "../dist/llm.js";
+import { extractCachedTokens, labelMass, scale } from "../dist/llm.js";
 
 // Unit: label mass and temperature scaling.
 const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
@@ -39,9 +42,25 @@ function fakeJev({ questions }) {
   return [200, { model: "jev-latest", answers, usage: {} }];
 }
 
+let warmupSawParallelDuringFirst = false;
+let warmupFirstDone = false;
+let warmupCount = 0;
+
 const api = http.createServer((req, res) => {
   let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
     const body = JSON.parse(b);
+    if (req.url.endsWith("/chat/completions") && body.model === "warmup-check") {
+      const idx = ++warmupCount;
+      if (idx > 1 && !warmupFirstDone) warmupSawParallelDuringFirst = true;
+      const delay = idx === 1 ? 40 : 0;
+      setTimeout(() => {
+        if (idx === 1) warmupFirstDone = true;
+        const [status, json] = fakeChat({ ...body, model: "fake" });
+        json.usage = { prompt_tokens: 1500, prompt_tokens_details: { cached_tokens: idx === 1 ? 0 : 1200 } };
+        res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
+      }, delay);
+      return;
+    }
     const [status, json] = req.url.endsWith("/chat/completions") ? fakeChat(body) : fakeJev(body);
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
   });
@@ -129,6 +148,29 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Prefix warmup in multi mode finishes the first option before launching the remaining options concurrently.
+{
+  assert.equal(extractCachedTokens({ prompt_tokens_details: { cached_tokens: 1200 } }), 1200);
+  assert.equal(extractCachedTokens({ prompt_cache_hit_tokens: 900 }), 900);
+  warmupSawParallelDuringFirst = false;
+  warmupFirstDone = false;
+  warmupCount = 0;
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "warmup-check", CHOOSE_LLM_PREFIX_WARMUP: "1", ...LLM });
+  const mu = await call(MULTI);
+  assert.deepEqual(mu.approved, ["a", "b"]);
+  assert.equal(warmupCount, 3);
+  assert.equal(warmupSawParallelDuringFirst, false);
+
+  warmupCount = 0;
+  warmupFirstDone = false;
+  const { stdout: out } = await runFile("node", ["scripts/bench-multi-cache.mjs"], {
+    env: { ...clean, CHOOSE_LLM_MODEL: "warmup-check", CHOOSE_LLM_BASE_URL: BASE, CHOOSE_LLM_PREFIX_WARMUP: "1" },
+    encoding: "utf8",
+  });
+  assert.match(out, /warmup=on/);
+  assert.match(out, /cache_hit=60\.0%/);
 }
 
 console.log("ok");

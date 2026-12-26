@@ -9,6 +9,7 @@ const KEY = process.env.CHOOSE_LLM_API_KEY;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
+const PREFIX_WARMUP = /^(1|true|yes)$/i.test(process.env.CHOOSE_LLM_PREFIX_WARMUP?.trim() ?? "");
 const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS?.trim() || 60000);
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SYSTEM = "You are a classifier. Reply with exactly one of the allowed labels and nothing else.";
@@ -71,6 +72,12 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
 }
 
+// Extract cached prompt tokens across OpenAI-compatible providers (OpenAI, vLLM, llama.cpp, DeepSeek).
+export function extractCachedTokens(usage: any): number {
+  const n = Number(usage?.prompt_tokens_details?.cached_tokens ?? usage?.prompt_cache_hit_tokens ?? 0);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 // Raw (uncalibrated) mass per option name, or per "Yes"/"No" for noul.
 export async function massFor(ctx: string, q: Question): Promise<Record<string, number>> {
   if (q.type === "noul") return ask(`Context:\n${ctx}\n\n${q.instructions}\nAnswer Yes or No.`, ["Yes", "No"]);
@@ -114,6 +121,15 @@ export async function llm(state: unknown, questions: Record<string, Question>): 
   if (!MODEL) throw new Error("CHOOSE_LLM_MODEL is not set. Example: CHOOSE_LLM_MODEL=qwen2.5:7b-instruct (Ollama) or CHOOSE_LLM_MODEL=gpt-4.1-mini with CHOOSE_LLM_BASE_URL=https://api.openai.com/v1.");
   if (!Number.isFinite(TEMP) || !(TEMP > 0)) throw new Error("CHOOSE_LLM_TEMPERATURE must be a finite number > 0");
   const ctx = typeof state === "string" ? state : JSON.stringify(state, null, 2);
-  const entries = await pool(Object.entries(questions), CONCURRENCY, async ([k, q]) => [k, toAnswer(q, await massFor(ctx, q))] as const);
+  const items = Object.entries(questions);
+  const runOne = async ([k, q]: [string, Question]) => [k, toAnswer(q, await massFor(ctx, q))] as const;
+  // When prefix warmup is enabled on multi (noul) batches, finish the first call before fanning out
+  // so providers with KV/prefix caching populate the shared context prefix before concurrent calls arrive.
+  if (PREFIX_WARMUP && items.length > 1 && items.every(([, q]) => q.type === "noul")) {
+    const first = await runOne(items[0]);
+    const rest = await pool(items.slice(1), CONCURRENCY, runOne);
+    return { answers: Object.fromEntries([first, ...rest]) };
+  }
+  const entries = await pool(items, CONCURRENCY, runOne);
   return { answers: Object.fromEntries(entries) };
 }
