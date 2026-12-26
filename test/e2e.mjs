@@ -131,6 +131,32 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   near(s.confidence, 1);
 }
 
+// Sampling fallback (both single and multi) respects CHOOSE_LLM_CONCURRENCY.
+{
+  let active = 0, peak = 0;
+  const slow = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const body = JSON.parse(b);
+      if (body.logprobs) return res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: "B" }, logprobs: null }] }));
+      active++; peak = Math.max(peak, active);
+      setTimeout(() => {
+        active--;
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { content: body.messages.at(-1).content.includes("Options:") ? "B" : "Yes" } }] }));
+      }, 40);
+    });
+  }).listen(0);
+  await new Promise((r) => slow.once("listening", r));
+  const slowBase = `http://127.0.0.1:${slow.address().port}`;
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "4", CHOOSE_LLM_CONCURRENCY: "1", CHOOSE_LLM_BASE_URL: slowBase });
+  assert.equal((await call(SINGLE)).choice, "claude");
+  assert.equal(peak, 1);
+  peak = 0;
+  const c2 = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "4", CHOOSE_LLM_CONCURRENCY: "2", CHOOSE_LLM_BASE_URL: slowBase });
+  assert.deepEqual((await c2.call(MULTI)).approved, ["a", "b", "c"]);
+  assert.ok(peak <= 2, `expected peak <= 2, got ${peak}`);
+  slow.close();
+}
+
 console.log("ok");
 for (const c of clients) await c.close();
 api.close();
