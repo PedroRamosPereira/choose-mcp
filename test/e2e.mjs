@@ -4,6 +4,7 @@ import fs from "node:fs";
 import assert from "node:assert";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { labelMass, scale } from "../dist/llm.js";
 
 // Unit: label mass and temperature scaling.
@@ -129,6 +130,62 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
+}
+
+// Opt-in elicitation on uncertain=true: client without capability keeps uncertain=true.
+{
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM });
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "codex");
+  assert.equal(s.uncertain, true);
+  assert.equal(s.elicited, undefined);
+}
+
+async function connectElicit(env, handler) {
+  const c = new Client({ name: "test-elicit", version: "0" }, { capabilities: { elicitation: {} } });
+  c.setRequestHandler(ElicitRequestSchema, handler);
+  await c.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js"], env: { ...clean, ...env } }));
+  clients.push(c);
+  const raw = (a) => c.callTool({ name: "choose", arguments: a });
+  return { raw, call: async (a) => JSON.parse((await raw(a)).content[0].text) };
+}
+
+// Elicitation accepted: user picks runner-up -> choice updated, uncertain=false, elicited=true.
+{
+  let seenEnum = null;
+  const { raw, call } = await connectElicit(
+    { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
+    async (req) => {
+      seenEnum = req.params.requestedSchema.properties.choice.enum;
+      return { action: "accept", content: { choice: "claude" } };
+    },
+  );
+  const s = await call(SINGLE);
+  assert.deepEqual(seenEnum, ["codex", "claude"]);
+  assert.equal(s.choice, "claude");
+  assert.equal(s.uncertain, false);
+  assert.equal(s.elicited, true);
+  assert.deepEqual((await raw(SINGLE)).structuredContent.elicited, true);
+}
+
+// Elicitation declined or timed out: safely falls back to uncertain=true.
+{
+  const { call } = await connectElicit(
+    { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
+    async () => ({ action: "decline" }),
+  );
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "codex");
+  assert.equal(s.uncertain, true);
+}
+{
+  const { call } = await connectElicit(
+    { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", CHOOSE_ASK_USER_TIMEOUT_MS: "100", ...LLM },
+    async () => new Promise(() => {}),
+  );
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "codex");
+  assert.equal(s.uncertain, true);
 }
 
 console.log("ok");
