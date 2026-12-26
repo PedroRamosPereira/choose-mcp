@@ -20,6 +20,7 @@ const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), 
 function fakeChat(body) {
   if (body.model === "fail") return [401, { error: { message: "bad key" } }];
   if (body.model === "nologprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: null }] }];
+  if (body.model === "notoplogprobs") return [200, { choices: [{ message: { role: "assistant", content: "B" }, logprobs: { content: [{ token: "B", logprob: -0.1 }] } }] }];
   const prompt = body.messages.at(-1).content;
   const top = body.model === "chatty" ? lp([["Sure", 0.9], ["Here", 0.1]])
     : prompt.includes("Options:") ? lp([["A", 0.5], [" B", 0.3], ["The", 0.2]]) // 20% outside the labels
@@ -113,6 +114,7 @@ async function fails(env, args, re) {
   assert.match(r.content[0].text, re);
 }
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", ...LLM }, SINGLE, /logprobs/);
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "notoplogprobs", ...LLM }, SINGLE, /logprobs/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "chatty", ...LLM }, SINGLE, /outside the allowed labels/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fail", ...LLM }, SINGLE, /401/);
 // A timeout that is not a positive whole number is named in the error.
@@ -126,6 +128,14 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
+  const s = await call(SINGLE);
+  assert.equal(s.choice, "claude");
+  near(s.confidence, 1);
+}
+
+// Missing top_logprobs array also falls back to sampling.
+{
+  const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "notoplogprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
