@@ -194,6 +194,7 @@ Como cada backend opera:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | ambos | auto | `typesafe` ou `llm` |
 | `CHOOSE_THRESHOLD` | ambos | `0.6` | Confiança mínima antes de marcar `uncertain: true`, entre `0` e `1` |
+| `CHOOSE_LOG_PATH` | ambos | | Caminho de arquivo JSONL local para registrar decisões e habilitar a ferramenta `choose_feedback` (desligado quando vazio; aceito direto em `npm run calibrate`) |
 | `TYPESAFE_API_KEY` | typesafe | | Chave da API TypeSafe (obrigatória no `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Versão do modelo Jev |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | URL base da API TypeSafe |
