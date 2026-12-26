@@ -8,6 +8,7 @@ const MODEL = process.env.CHOOSE_LLM_MODEL;
 const KEY = process.env.CHOOSE_LLM_API_KEY;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
+const EARLY_STOP = /^(1|true|yes)$/i.test(process.env.CHOOSE_LLM_EARLY_STOP?.trim() ?? "");
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
 const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS?.trim() || 60000);
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -24,6 +25,18 @@ export function labelMass(top: Top[], labels: string[]): Record<string, number> 
     if (l) mass[l] += Math.exp(t.logprob);
   }
   return mass;
+}
+
+// Early stop for repeated runs: stop once minRuns agree unanimously or the leader cannot be overtaken.
+export function shouldStopEarly(counts: Record<string, number>, done: number, maxRuns: number, minRuns = 2): boolean {
+  if (done < minRuns || done >= maxRuns) return false;
+  const vals = Object.values(counts).sort((a, b) => b - a);
+  const lead = vals[0] ?? 0;
+  const second = vals[1] ?? 0;
+  const valid = vals.reduce((s, v) => s + v, 0);
+  if (valid === done && lead === done) return true;
+  const remaining = maxRuns - done;
+  return lead > maxRuns / 2 && lead - second > remaining;
 }
 
 // Temperature scaling restricted to the labels: softmax(log(m) / T).
@@ -67,8 +80,25 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   if (!(SAMPLES > 0))
     throw new Error("The LLM API returned no logprobs. Use a server that exposes them (OpenAI non-reasoning models, vLLM, llama.cpp, Ollama >= 0.12.11) or set CHOOSE_LLM_SAMPLES (e.g. 5) to estimate by sampling.");
   // Sampling fallback: each answer weighs 1/N, so labelMass turns counts into frequencies.
-  const outs = await Promise.all(Array.from({ length: SAMPLES }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
-  return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
+  let outs: any[];
+  if (EARLY_STOP && SAMPLES > 1) {
+    outs = [];
+    const counts: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
+    while (outs.length < SAMPLES) {
+      const batch = outs.length === 0 ? Math.min(2, SAMPLES) : 1;
+      const got = await Promise.all(Array.from({ length: batch }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
+      for (const o of got) {
+        outs.push(o);
+        const tok = String(o.choices?.[0]?.message?.content ?? "");
+        const matched = labels.find((x) => x.toLowerCase() === norm(tok));
+        if (matched) counts[matched]++;
+      }
+      if (shouldStopEarly(counts, outs.length, SAMPLES)) break;
+    }
+  } else {
+    outs = await Promise.all(Array.from({ length: SAMPLES }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
+  }
+  return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(outs.length) })), labels);
 }
 
 // Raw (uncalibrated) mass per option name, or per "Yes"/"No" for noul.
