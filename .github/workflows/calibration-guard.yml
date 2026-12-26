@@ -1,0 +1,47 @@
+name: Calibration Regression Guard
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenAI-compatible model name (CHOOSE_LLM_MODEL)"
+        required: true
+        type: string
+      base_url:
+        description: "OpenAI-compatible /v1 base URL (CHOOSE_LLM_BASE_URL)"
+        required: false
+        default: "https://api.openai.com/v1"
+        type: string
+      dataset:
+        description: "Calibration JSONL dataset path"
+        required: false
+        default: "scripts/calib.golden.jsonl"
+        type: string
+      baseline:
+        description: "Baseline tolerance JSON path"
+        required: false
+        default: "scripts/calib.baseline.json"
+        type: string
+
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Run calibration regression guard
+        env:
+          CHOOSE_LLM_MODEL: ${{ inputs.model }}
+          CHOOSE_LLM_BASE_URL: ${{ inputs.base_url }}
+          CHOOSE_LLM_API_KEY: ${{ secrets.CHOOSE_LLM_API_KEY }}
+        run: npm run calibrate -- "${{ inputs.dataset }}" --baseline "${{ inputs.baseline }}" --report calibration-report.md
+      - name: Upload calibration report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calibration-report
+          path: calibration-report.md

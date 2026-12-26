@@ -231,6 +231,12 @@ Rode o script de calibração:
 CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 ```
 
+Para checar regressões de calibração (usado também no workflow manual `.github/workflows/calibration-guard.yml` com `scripts/calib.golden.jsonl` e `scripts/calib.baseline.json`):
+
+```bash
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- scripts/calib.golden.jsonl --baseline scripts/calib.baseline.json --report calibration-report.md
+```
+
 O script consulta cada exemplo uma vez, busca o melhor `T` entre `0.25` e `5.0` por log-verossimilhança negativa e imprime a acurácia, o ECE de 5 faixas antes e depois, o `CHOOSE_LLM_TEMPERATURE` sugerido e uma tabela ligando `CHOOSE_THRESHOLD` (`0.5` a `0.9`) ao percentual de decisões automáticas e à acurácia delas. Escolha o menor limiar que entregue a acurácia desejada.
 
 - O `T` encontrado vale apenas para aquele modelo e formato de prompt. Recalibre se um dos dois mudar.

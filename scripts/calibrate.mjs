@@ -1,12 +1,24 @@
 // Calibrates CHOOSE_LLM_TEMPERATURE for the "llm" backend (single mode).
-// Usage: CHOOSE_LLM_MODEL=... [CHOOSE_LLM_BASE_URL=...] node scripts/calibrate.mjs calib.jsonl
+// Usage: CHOOSE_LLM_MODEL=... [CHOOSE_LLM_BASE_URL=...] node scripts/calibrate.mjs calib.jsonl [--baseline file.json] [--report out.md]
 // Each line: {"context": ..., "question": "...", "options": {"name": "description"}, "answer": "name"}
 import fs from "node:fs";
 import assert from "node:assert";
 import { massFor, scale } from "../dist/llm.js";
 
-const file = process.argv[2];
-if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl"); process.exit(1); }
+const argv = process.argv.slice(2);
+const flag = (name) => {
+  const idx = argv.indexOf(name);
+  return idx >= 0 ? argv[idx + 1] : undefined;
+};
+const baselinePath = flag("--baseline");
+const reportPath = flag("--report");
+const skipIdx = new Set();
+for (const name of ["--baseline", "--report"]) {
+  const idx = argv.indexOf(name);
+  if (idx >= 0) { skipIdx.add(idx); skipIdx.add(idx + 1); }
+}
+const file = argv.find((a, i) => !skipIdx.has(i) && !a.startsWith("--"));
+if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl [--baseline file.json] [--report out.md]"); process.exit(1); }
 if (!process.env.CHOOSE_LLM_MODEL) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
 
 const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l, i) => {
@@ -43,16 +55,62 @@ let best = 1;
 for (let T = 0.25; T <= 5; T += 0.05) if (nll(T) < nll(best)) best = T;
 best = Math.round(best * 100) / 100;
 
+const accuracy = data.filter((d) => top(scale(d.mass, 1)) === d.answer).length / data.length;
+const eceRaw = ece(1);
+const eceBest = ece(best);
+
 console.log(`examples: ${data.length}`);
-console.log(`accuracy: ${(100 * data.filter((d) => top(scale(d.mass, 1)) === d.answer).length / data.length).toFixed(0)}% (argmax does not depend on T)`);
-console.log(`ECE at T=1: ${ece(1).toFixed(3)}  ->  at T=${best}: ${ece(best).toFixed(3)}`);
+console.log(`accuracy: ${(100 * accuracy).toFixed(0)}% (argmax does not depend on T)`);
+console.log(`ECE at T=1: ${eceRaw.toFixed(3)}  ->  at T=${best}: ${eceBest.toFixed(3)}`);
 console.log(`\nSuggested: CHOOSE_LLM_TEMPERATURE=${best}`);
 if (best <= 0.25 || best >= 4.95) console.log("Warning: T hit the edge of the search range (0.25-5). Too few examples, or the model is a poor fit for this task.");
 console.log();
 console.log("CHOOSE_THRESHOLD  automatic  accuracy among automatic");
+const thresholdRows = [];
 for (const thr of [0.5, 0.6, 0.7, 0.8, 0.9]) {
   const kept = data.filter((d) => { const p = scale(d.mass, best); return d.c * p[top(p)] >= thr; });
   const acc = kept.filter((d) => top(scale(d.mass, best)) === d.answer).length / (kept.length || 1);
-  console.log(`${String(thr).padEnd(18)} ${(100 * kept.length / data.length).toFixed(0).padStart(7)}%  ${kept.length ? (100 * acc).toFixed(0) + "%" : "-"}`);
+  const autoPct = `${(100 * kept.length / data.length).toFixed(0)}%`;
+  const accPct = kept.length ? `${(100 * acc).toFixed(0)}%` : "-";
+  thresholdRows.push({ thr, autoPct, accPct });
+  console.log(`${String(thr).padEnd(18)} ${autoPct.padStart(8)}  ${accPct}`);
 }
 console.log("\nThis T is valid for this model + prompt. Recalibrate if either changes.");
+
+if (reportPath) {
+  const lines = [
+    "# Calibration report",
+    "",
+    `- Model: \`${process.env.CHOOSE_LLM_MODEL}\``,
+    `- Dataset: \`${file}\` (${data.length} examples)`,
+    `- Accuracy: ${(100 * accuracy).toFixed(1)}%`,
+    `- ECE (T=1 -> T=${best}): ${eceRaw.toFixed(3)} -> ${eceBest.toFixed(3)}`,
+    `- Suggested: \`CHOOSE_LLM_TEMPERATURE=${best}\``,
+    "",
+    "| CHOOSE_THRESHOLD | automatic | accuracy among automatic |",
+    "| --- | ---: | ---: |",
+    ...thresholdRows.map((r) => `| ${r.thr} | ${r.autoPct} | ${r.accPct} |`),
+    "",
+  ];
+  fs.writeFileSync(reportPath, lines.join("\n"), "utf8");
+}
+
+if (baselinePath) {
+  const base = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
+  const minAcc = Number(base.minAccuracy ?? 0);
+  const maxEce = Number(base.maxEce ?? 1);
+  const accTol = Number(base.accuracyTolerance ?? 0);
+  const eceTol = Number(base.eceTolerance ?? 0);
+  const failures = [];
+  if (accuracy + accTol < minAcc) {
+    failures.push(`accuracy ${(100 * accuracy).toFixed(1)}% < min ${(100 * minAcc).toFixed(1)}% (tol ${(100 * accTol).toFixed(1)}%)`);
+  }
+  if (eceBest - eceTol > maxEce) {
+    failures.push(`ECE ${eceBest.toFixed(3)} > max ${maxEce.toFixed(3)} (tol ${eceTol.toFixed(3)})`);
+  }
+  if (failures.length) {
+    console.error(`\nBASELINE FAIL: ${failures.join("; ")}`);
+    process.exit(1);
+  }
+  console.log(`\nBASELINE PASS (accuracy=${(100 * accuracy).toFixed(1)}% >= ${(100 * (minAcc - accTol)).toFixed(1)}%, ECE=${eceBest.toFixed(3)} <= ${(maxEce + eceTol).toFixed(3)})`);
+}
