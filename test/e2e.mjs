@@ -14,6 +14,9 @@ near(m.A, 0.5); near(m.B, 0.3); // variants merged, "The" left out
 near(scale(m, 1).A, 0.625); // renormalized among valid labels
 assert.ok(scale(m, 2).A < 0.625 && scale(m, 2).A > 0.5); // T > 1 flattens
 assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
+near(scale({ A: 0.7, B: 0.3 }, 1e-320).A, 1);
+near(scale({ A: 0.7, B: 0.3 }, 1e-320).B, 0);
+near(scale({ A: 0.5, B: 0.5 }, 1e-320).A, 0.5);
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
