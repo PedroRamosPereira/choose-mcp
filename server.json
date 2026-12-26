@@ -1,0 +1,49 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.PedroRamosPereira/choose-mcp",
+  "title": "Choose MCP",
+  "description": "Structured agent decisions with probabilities and uncertainty flag via LLM or Jev.",
+  "repository": {
+    "url": "https://github.com/PedroRamosPereira/choose-mcp",
+    "source": "github"
+  },
+  "version": "1.0.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "choose-mcp",
+      "version": "1.0.1",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "CHOOSE_LLM_MODEL",
+          "description": "Model name for an OpenAI-compatible LLM backend (e.g. qwen2.5:7b-instruct or gpt-4.1-mini)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CHOOSE_LLM_BASE_URL",
+          "description": "OpenAI-compatible /v1 base URL (default: http://localhost:11434/v1)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CHOOSE_LLM_API_KEY",
+          "description": "Bearer token for the OpenAI-compatible LLM API",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "TYPESAFE_API_KEY",
+          "description": "TypeSafe API key to use the Jev backend",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

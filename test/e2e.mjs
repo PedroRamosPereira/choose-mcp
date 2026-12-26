@@ -131,6 +131,20 @@ await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
   near(s.confidence, 1);
 }
 
+// MCP Registry metadata stays consistent with package.json.
+{
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
+  assert.equal(pkg.mcpName, "io.github.PedroRamosPereira/choose-mcp");
+  assert.equal(srv.name, pkg.mcpName);
+  assert.equal(srv.version, pkg.version);
+  assert.ok(srv.description.length > 0 && srv.description.length <= 100);
+  assert.equal(srv.packages?.[0]?.registryType, "npm");
+  assert.equal(srv.packages?.[0]?.identifier, pkg.name);
+  assert.equal(srv.packages?.[0]?.version, pkg.version);
+  assert.equal(srv.packages?.[0]?.transport?.type, "stdio");
+}
+
 console.log("ok");
 for (const c of clients) await c.close();
 api.close();

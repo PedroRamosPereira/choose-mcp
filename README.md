@@ -54,6 +54,15 @@ npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
+### Publicação no Registro oficial de MCP
+
+Os metadados do Registro oficial ficam em `server.json` e no campo `mcpName` do `package.json`. Depois de publicar uma nova versão no npm (com `server.json` atualizado para a mesma versão), publique no Registro com o `mcp-publisher`:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Por que usar
 
 Agentes escolhem entre opções fixas o tempo todo: qual subagente pega uma tarefa, quanto esforço de raciocínio ela exige, qual rascunho ficou melhor ou quais arquivos têm relação com um bug. Quando o LLM decide no meio do próprio texto, você recebe só a resposta final, sem distribuição de probabilidade nem aviso de que a disputa foi apertada.
