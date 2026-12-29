@@ -203,7 +203,7 @@ Como cada backend opera:
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Temperature scaling pós-processamento para calibrar `single` (não é a temperatura de amostragem) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | Quando `> 0`, estima probabilidades amostrando `N` respostas se a API não devolver logprobs |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Chamadas paralelas no modo `multi` |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Timeout por chamada em milissegundos |
+| `CHOOSE_LLM_TIMEOUT_MS` | ambos | `60000` | Timeout por chamada em milissegundos (vale também para o Jev, apesar do nome) |
 
 ### Notas sobre o backend `llm`
 
@@ -337,8 +337,8 @@ choose-mcp/
 - O Zod valida a entrada antes de qualquer chamada externa (2 a 255 opções e limiar entre `0` e `1`). Um `CHOOSE_THRESHOLD` inválido derruba o processo na partida em vez de desativar `uncertain` em silêncio.
 - A massa de logprob fora dos rótulos permitidos entra como sinal de incerteza em vez de ser descartada na renormalização, então a saída dispensa campos extras.
 - A ferramenta `choose` declara `outputSchema` e retorna `structuredContent` junto do texto JSON, para que clientes validem respostas tipadas.
-- Falhas nas APIs voltam ao agente como `isError: true`, permitindo nova tentativa ou aviso ao usuário. O backend `llm` tenta de novo respostas HTTP `429` e `5xx` duas vezes (backoff de `1s` e `2s`) antes de falhar.
-- `npm test` roda offline sem custo: `test/e2e.mjs` sobe um servidor HTTP local que simula tanto a API da TypeSafe quanto uma API compatível com OpenAI, conecta um cliente MCP real via stdio e testa os dois modos, os dois backends, temperature scaling, fallback por amostragem e casos de erro.
+- Falhas nas APIs voltam ao agente como `isError: true`, permitindo nova tentativa ou aviso ao usuário. Os dois backends usam a mesma função `post()`: timeout por chamada e até duas novas tentativas em HTTP `429` e `5xx` (backoff de `1s` e `2s`). Outros erros e timeouts falham na hora.
+- `npm test` roda offline sem custo: `test/e2e.mjs` sobe um servidor HTTP local que simula tanto a API da TypeSafe quanto uma API compatível com OpenAI, conecta um cliente MCP real via stdio e testa os dois modos, os dois backends, temperature scaling, fallback por amostragem, timeout, novas tentativas e casos de erro.
 
 ## Licença
 

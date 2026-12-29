@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createRequire } from "node:module";
 import { z } from "zod";
-import { llm, type Question } from "./llm.js";
+import { llm, post, type Question } from "./llm.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const API = process.env.TYPESAFE_BASE_URL?.trim() || "https://api.typesafe.ai";
@@ -18,16 +18,10 @@ const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (hasTypesafeKey || !hasLlm
 if (!hasTypesafeKey && !hasLlmModel)
   console.error("choose-mcp: no backend configured. Set CHOOSE_LLM_MODEL (OpenAI-compatible LLM) or TYPESAFE_API_KEY (Jev); every call will fail until then.");
 
-async function jev(state: unknown, questions: Record<string, Question>) {
+async function jev(state: unknown, questions: Record<string, Question>): Promise<{ answers: Record<string, any> }> {
   const key = process.env.TYPESAFE_API_KEY?.trim();
   if (!key) throw new Error("TYPESAFE_API_KEY is not set. Set it to use Jev, or set CHOOSE_LLM_MODEL to use an OpenAI-compatible LLM (see README).");
-  const r = await fetch(`${API.replace(/\/+$/, "")}/v1/systemone`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: MODEL, state, questions }),
-  });
-  if (!r.ok) throw new Error(`TypeSafe ${r.status}: ${await r.text()}`);
-  return (await r.json()) as { answers: Record<string, any> };
+  return post("TypeSafe", `${API.replace(/\/+$/, "")}/v1/systemone`, key, { model: MODEL, state, questions });
 }
 
 function engine() {
