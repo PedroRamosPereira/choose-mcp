@@ -313,6 +313,8 @@ Tanto as instruções do handshake quanto a skill também avisam quando não cha
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Manifestos do plugin e do marketplace do Claude Code
+├── .github/workflows/
+│   └── testes.yml           # Typecheck e testes em todo PR e push na main (Node 22)
 ├── .mcp.json                # Registro do servidor MCP usado pelo plugin
 ├── docs/assets/
 │   └── hero.svg             # Cabeçalho e diagrama de arquitetura em ASCII Pure Terminal

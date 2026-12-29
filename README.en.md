@@ -313,6 +313,8 @@ Both the handshake instructions and the skill also tell the agent when not to ca
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Claude Code plugin and marketplace manifests
+├── .github/workflows/
+│   └── testes.yml           # Typecheck and tests on every PR and push to main (Node 22)
 ├── .mcp.json                # MCP server registration used by the plugin
 ├── docs/assets/
 │   └── hero.svg             # ASCII Pure Terminal header and architecture diagram
