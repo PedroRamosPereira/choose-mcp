@@ -24,7 +24,7 @@
 
   <!-- Technical dither top bar -->
   <text x="32" y="30" class="mono bar" xml:space="preserve"><tspan class="accent">░░░</tspan><tspan class="primary bold"> CHOOSE-MCP</tspan><tspan class="meta"> // STRUCTURED DECISIONS FOR AI AGENTS</tspan></text>
-  <text x="820" y="30" class="mono bar meta" text-anchor="end" xml:space="preserve">MCP STDIO · v1.0.1</text>
+  <text x="820" y="30" class="mono bar meta" text-anchor="end" xml:space="preserve">MCP STDIO · v1.0.2</text>
   <line x1="32" y1="44" x2="820" y2="44" stroke="#262c32" stroke-width="1" stroke-dasharray="4 4"/>
 
   <!-- ASCII block-art title (83 cols) -->
