@@ -99,11 +99,12 @@ function toAnswer(q: Question, mass: Record<string, number>) {
 // ponytail: tiny worker pool, no queue library.
 async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
-  let next = 0;
+  let next = 0, failed = false;
   const workers = Array.from({ length: Math.max(1, Math.min(limit || 1, items.length)) }, async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const k = next++;
-      out[k] = await f(items[k]);
+      try { out[k] = await f(items[k]); }
+      catch (e) { failed = true; throw e; }
     }
   });
   await Promise.all(workers);
