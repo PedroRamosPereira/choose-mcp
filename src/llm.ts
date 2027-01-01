@@ -39,23 +39,45 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
   return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
 
+// Shared slot limiter so sampling fallback and multi mode together respect CHOOSE_LLM_CONCURRENCY.
+let inFlight = 0;
+const waiters: (() => void)[] = [];
+async function withSlot<T>(f: () => Promise<T>): Promise<T> {
+  const limit = Math.max(1, Number.isInteger(CONCURRENCY) && CONCURRENCY >= 1 ? CONCURRENCY : 1);
+  if (inFlight >= limit) await new Promise<void>((ok) => waiters.push(ok));
+  else inFlight++;
+  try { return await f(); }
+  finally {
+    const next = waiters.shift();
+    if (next) next();
+    else inFlight--;
+  }
+}
+
 // Shared by both backends: JSON POST with a per-call timeout and 2 retries on 429/5xx. "name" labels errors.
-export async function post(name: string, url: string, key: string | undefined, body: object): Promise<any> {
+export async function post(name: string, url: string, key: string | undefined, body: object, limit?: <T>(f: () => Promise<T>) => Promise<T>): Promise<any> {
   // Above 2^31-1 Node timers overflow and fire after 1 ms.
   if (!(Number.isInteger(TIMEOUT) && TIMEOUT > 0 && TIMEOUT <= 2147483647))
     throw new Error("CHOOSE_LLM_TIMEOUT_MS must be a whole number of milliseconds from 1 to 2147483647");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Bearer ${key}`;
+  const run = limit ?? ((f) => f());
   for (let i = 0; ; i++) {
-    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
-    if (r.ok) return r.json();
+    const res = await run(async () => {
+      const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
+      if (r.ok) return { ok: true as const, json: await r.json() };
+      const retry = i < 2 && (r.status === 429 || r.status >= 500);
+      if (retry) { await r.body?.cancel(); return { ok: false as const, retry: true as const }; }
+      return { ok: false as const, retry: false as const, status: r.status, text: await r.text() };
+    });
+    if (res.ok) return res.json;
     // ponytail: 2 fixed retries on 429/5xx, no Retry-After parsing.
-    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`${name} ${r.status}: ${await r.text()}`);
+    if (!res.retry) throw new Error(`${name} ${res.status}: ${res.text}`);
     await new Promise((ok) => setTimeout(ok, 1000 * 2 ** i));
   }
 }
 
-const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body });
+const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body }, withSlot);
 
 async function ask(prompt: string, labels: string[]): Promise<Record<string, number>> {
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }];
