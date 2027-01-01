@@ -146,6 +146,56 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   near(mu.probabilities.c, 0.1);
 }
 
+// Prefix warmup in multi mode finishes the first option before launching the remaining options concurrently.
+{
+  const [{ execFile }, { promisify }, { extractCachedTokens }] = await Promise.all([
+    import("node:child_process"),
+    import("node:util"),
+    import("../dist/llm.js"),
+  ]);
+  const runFile = promisify(execFile);
+  assert.equal(extractCachedTokens({ prompt_tokens_details: { cached_tokens: 1200 } }), 1200);
+  assert.equal(extractCachedTokens({ prompt_cache_hit_tokens: 900 }), 900);
+
+  let warmupSawParallelDuringFirst = false;
+  let warmupFirstDone = false;
+  let warmupCount = 0;
+  const warmupServer = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const body = JSON.parse(b);
+      const idx = ++warmupCount;
+      if (idx > 1 && !warmupFirstDone) warmupSawParallelDuringFirst = true;
+      const delay = idx === 1 ? 40 : 0;
+      setTimeout(() => {
+        if (idx === 1) warmupFirstDone = true;
+        const [status, json] = fakeChat({ ...body, model: "fake" });
+        json.usage = { prompt_tokens: 1500, prompt_tokens_details: { cached_tokens: idx === 1 ? 0 : 1200 } };
+        res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
+      }, delay);
+    });
+  }).listen(0);
+  await new Promise((r) => warmupServer.once("listening", r));
+  const warmupBase = `http://127.0.0.1:${warmupServer.address().port}`;
+  try {
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "warmup-check", CHOOSE_LLM_PREFIX_WARMUP: "1", CHOOSE_LLM_BASE_URL: warmupBase });
+    const mu = await call(MULTI);
+    assert.deepEqual(mu.approved, ["a", "b"]);
+    assert.equal(warmupCount, 3);
+    assert.equal(warmupSawParallelDuringFirst, false);
+
+    warmupCount = 0;
+    warmupFirstDone = false;
+    const { stdout: out } = await runFile("node", ["scripts/bench-multi-cache.mjs"], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "warmup-check", CHOOSE_LLM_BASE_URL: warmupBase, CHOOSE_LLM_PREFIX_WARMUP: "1" },
+      encoding: "utf8",
+    });
+    assert.match(out, /warmup=on/);
+    assert.match(out, /cache_hit=60\.0%/);
+  } finally {
+    warmupServer.close();
+  }
+}
+
 // Calibration temperature changes "single" confidence only, never the Yes/No scores of "multi".
 {
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_TEMPERATURE: "3", ...LLM });
