@@ -211,6 +211,7 @@ Backend mechanics:
 | `CHOOSE_LLM_API_KEY` | llm | | Sent as a Bearer token when set |
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
+| `CHOOSE_LLM_EARLY_STOP` | llm | `0` | When `1`, stops sampling early once the initial replies agree or the leader cannot be overtaken |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
 | `CHOOSE_LLM_TIMEOUT_MS` | both | `60000` | Per-request timeout in milliseconds (also applies to Jev, despite the name) |
 
