@@ -7,7 +7,7 @@ import { massFor, scale } from "../dist/llm.js";
 
 const file = process.argv[2];
 if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl"); process.exit(1); }
-if (!process.env.CHOOSE_LLM_MODEL) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
+if (!process.env.CHOOSE_LLM_MODEL?.trim()) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
 
 const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l, i) => {
   const r = JSON.parse(l);
