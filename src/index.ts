@@ -15,6 +15,10 @@ const CACHE_DIR = process.env.CHOOSE_CACHE_DIR?.trim() || "";
 const CACHE_TTL_MS = Number(process.env.CHOOSE_CACHE_TTL_MS?.trim() || 3600000);
 if (CACHE_DIR && (!Number.isFinite(CACHE_TTL_MS) || !(CACHE_TTL_MS > 0)))
   throw new Error("CHOOSE_CACHE_TTL_MS must be a finite number > 0");
+const ASK_USER = /^(1|true|yes)$/i.test(process.env.CHOOSE_ASK_USER?.trim() ?? "");
+const ASK_USER_TIMEOUT_MS = Number(process.env.CHOOSE_ASK_USER_TIMEOUT_MS?.trim() || 30000);
+if (ASK_USER && (!Number.isFinite(ASK_USER_TIMEOUT_MS) || !(ASK_USER_TIMEOUT_MS > 0)))
+  throw new Error("CHOOSE_ASK_USER_TIMEOUT_MS must be a finite number > 0");
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
 const hasTypesafeKey = Boolean(process.env.TYPESAFE_API_KEY?.trim());
 const hasLlmModel = Boolean(process.env.CHOOSE_LLM_MODEL?.trim());
@@ -126,6 +130,54 @@ Put every fact the decision needs in "context" (JSON with named fields), write d
 
 const server = new McpServer({ name: "choose", version }, { instructions: INSTRUCTIONS });
 
+function supportsFormElicitation(): boolean {
+  const elicitation = server.server.getClientCapabilities()?.elicitation;
+  return Boolean(elicitation && (elicitation.form !== undefined || elicitation.url === undefined));
+}
+
+async function maybeAskUser(
+  args: { question: string; options: Record<string, string>; mode: "single" | "multi" },
+  result: Record<string, unknown>,
+) {
+  if (!ASK_USER || args.mode !== "single" || result.uncertain !== true || !supportsFormElicitation()) return result;
+  const probabilities = result.probabilities as Record<string, number> | undefined;
+  if (!probabilities) return result;
+  const top = Object.keys(probabilities)
+    .sort((x, y) => probabilities[y] - probabilities[x])
+    .slice(0, 3);
+  if (top.length < 2) return result;
+  const summary = top.map((n) => `- ${n} (${Math.round(probabilities[n] * 100)}%): ${args.options[n] ?? ""}`).join("\n");
+  try {
+    const res = await server.server.elicitInput(
+      {
+        mode: "form",
+        message: `${args.question}\n\nUncertain decision. Choose one of the top options:\n${summary}`,
+        requestedSchema: {
+          type: "object",
+          properties: {
+            choice: {
+              type: "string",
+              title: "Choice",
+              enum: top,
+              enumNames: top.map((n) => `${n} (${Math.round(probabilities[n] * 100)}%)`),
+              default: top[0],
+            },
+          },
+          required: ["choice"],
+        },
+      },
+      { timeout: ASK_USER_TIMEOUT_MS },
+    );
+    const picked = typeof res.content?.choice === "string" ? res.content.choice : undefined;
+    if (res.action === "accept" && picked && Object.hasOwn(args.options, picked)) {
+      return { ...result, choice: picked, uncertain: false, elicited: true };
+    }
+  } catch {
+    // Timeout or client rejection: fall back to returning uncertain=true instead of failing or hanging.
+  }
+  return result;
+}
+
 server.registerTool(
   "choose",
   {
@@ -148,11 +200,13 @@ server.registerTool(
       doubtful: z.array(z.string()).optional(),
       probabilities: z.record(z.string(), z.number()),
       uncertain: z.boolean(),
+      elicited: z.boolean().optional(),
     },
   },
   async (args) => {
     try {
-      const r = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+      const base = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+      const r = await maybeAskUser(args, base);
       return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
     } catch (e) {
       return { isError: true, content: [{ type: "text", text: String(e) }] };

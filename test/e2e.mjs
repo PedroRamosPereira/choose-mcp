@@ -291,6 +291,65 @@ assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(S
   }
 }
 
+// Opt-in elicitation on uncertain=true: client without capability keeps uncertain=true.
+{
+  const { ElicitRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+  {
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM });
+    const s = await call(SINGLE);
+    assert.equal(s.choice, "codex");
+    assert.equal(s.uncertain, true);
+    assert.equal(s.elicited, undefined);
+  }
+
+  async function connectElicit(env, handler) {
+    const c = new Client({ name: "test-elicit", version: "0" }, { capabilities: { elicitation: {} } });
+    c.setRequestHandler(ElicitRequestSchema, handler);
+    await c.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js"], env: { ...clean, ...env } }));
+    clients.push(c);
+    const raw = (a) => c.callTool({ name: "choose", arguments: a });
+    return { raw, call: async (a) => JSON.parse((await raw(a)).content[0].text) };
+  }
+
+  // Elicitation accepted: user picks runner-up -> choice updated, uncertain=false, elicited=true.
+  {
+    let seenEnum = null;
+    const { raw, call } = await connectElicit(
+      { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
+      async (req) => {
+        seenEnum = req.params.requestedSchema.properties.choice.enum;
+        return { action: "accept", content: { choice: "claude" } };
+      },
+    );
+    const s = await call(SINGLE);
+    assert.deepEqual(seenEnum, ["codex", "claude"]);
+    assert.equal(s.choice, "claude");
+    assert.equal(s.uncertain, false);
+    assert.equal(s.elicited, true);
+    assert.deepEqual((await raw(SINGLE)).structuredContent.elicited, true);
+  }
+
+  // Elicitation declined or timed out: safely falls back to uncertain=true.
+  {
+    const { call } = await connectElicit(
+      { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
+      async () => ({ action: "decline" }),
+    );
+    const s = await call(SINGLE);
+    assert.equal(s.choice, "codex");
+    assert.equal(s.uncertain, true);
+  }
+  {
+    const { call } = await connectElicit(
+      { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", CHOOSE_ASK_USER_TIMEOUT_MS: "100", ...LLM },
+      async () => new Promise(() => {}),
+    );
+    const s = await call(SINGLE);
+    assert.equal(s.choice, "codex");
+    assert.equal(s.uncertain, true);
+  }
+}
+
 // Failure cases come back as isError.
 async function fails(env, args, re) {
   const r = await (await connect(env)).raw(args);
