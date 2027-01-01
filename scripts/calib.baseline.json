@@ -1,0 +1,7 @@
+{
+  "minAccuracy": 0.75,
+  "maxEce": 0.15,
+  "accuracyTolerance": 0.03,
+  "eceTolerance": 0.03,
+  "note": "Initial starter baseline for scripts/calib.golden.jsonl; calibrate against your target model and tighten as needed."
+}

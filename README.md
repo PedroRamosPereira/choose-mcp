@@ -54,6 +54,15 @@ npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
+### Publicação no Registro oficial de MCP
+
+Os metadados do Registro oficial ficam em `server.json` e no campo `mcpName` do `package.json`. Depois de publicar uma nova versão no npm (com `server.json` atualizado para a mesma versão), publique no Registro com o `mcp-publisher`:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Por que usar
 
 Agentes escolhem entre opções fixas o tempo todo: qual subagente pega uma tarefa, quanto esforço de raciocínio ela exige, qual rascunho ficou melhor ou quais arquivos têm relação com um bug. Quando o LLM decide no meio do próprio texto, você recebe só a resposta final, sem distribuição de probabilidade nem aviso de que a disputa foi apertada.
@@ -163,7 +172,7 @@ mode: "multi"   (limiar padrão = 0.6)
 
 | Modo | O que é perguntado | Uso típico | Saída |
 | --- | --- | --- | --- |
-| `single` | Uma pergunta `choice` com todas as opções | Roteamento de tarefa, escolha de esforço ou modelo, seleção do melhor rascunho | `{ choice, confidence, probabilities, uncertain }` |
+| `single` | Uma pergunta `choice` com todas as opções | Roteamento de tarefa, escolha de esforço ou modelo, seleção do melhor rascunho | `{ choice, confidence, runnerUp, margin, probabilities, uncertain }` |
 | `multi` | Uma pergunta Sim/Não por opção | Filtrar arquivos, issues ou resultados de busca | `{ approved, probabilities, doubtful, uncertain }` |
 
 No modo `multi`, opções com probabilidade `>= 0.5` entram em `approved`, ordenadas da maior para a menor. Valores perto de `0.5` indicam dúvida: com o limiar padrão de `0.6`, qualquer item estritamente entre `0.4` e `0.6` entra em `doubtful` e liga `uncertain: true`. Um limiar de `0.5` ou menor desativa `doubtful`, da mesma forma que nunca marca dúvida em uma decisão `single` de duas opções (onde a vencedora tem pelo menos `0.5`).
@@ -194,6 +203,10 @@ Como cada backend opera:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | ambos | auto | `typesafe` ou `llm` |
 | `CHOOSE_THRESHOLD` | ambos | `0.6` | Confiança mínima antes de marcar `uncertain: true`, entre `0` e `1` |
+| `CHOOSE_CACHE_DIR` | ambos | | Diretório para cache em disco de decisões idênticas (desligado quando vazio) |
+| `CHOOSE_CACHE_TTL_MS` | ambos | `3600000` | Validade em milissegundos de cada entrada do cache em disco |
+| `CHOOSE_ASK_USER` | ambos | `0` | Quando `1`, pede decisão ao usuário via MCP elicitation quando `uncertain: true` no modo `single` (se o cliente declarar suporte) |
+| `CHOOSE_ASK_USER_TIMEOUT_MS` | ambos | `30000` | Timeout em milissegundos da elicitation antes de voltar para `uncertain: true` |
 | `TYPESAFE_API_KEY` | typesafe | | Chave da API TypeSafe (obrigatória no `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Versão do modelo Jev |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | URL base da API TypeSafe |
@@ -203,8 +216,10 @@ Como cada backend opera:
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Temperature scaling pós-processamento para calibrar `single` (não é a temperatura de amostragem) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | Quando `> 0`, estima probabilidades amostrando `N` respostas se a API não devolver logprobs |
 | `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Amostras usadas no fallback automático quando a API retorna HTTP 400 recusando `logprobs` (`0` desliga) |
+| `CHOOSE_LLM_EARLY_STOP` | llm | `0` | Quando `1`, interrompe a amostragem cedo se as primeiras respostas concordarem ou a maioria já estiver garantida |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Chamadas paralelas no modo `multi` |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Timeout por chamada em milissegundos |
+| `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | Quando `1`, finaliza a 1ª opção do modo `multi` antes de abrir o paralelismo para aquecer o cache de prefixo do provedor (meça com `npm run bench:cache`) |
+| `CHOOSE_LLM_TIMEOUT_MS` | ambos | `60000` | Timeout por chamada em milissegundos (vale também para o Jev, apesar do nome) |
 
 ### Notas sobre o backend `llm`
 
@@ -232,7 +247,13 @@ Rode o script de calibração:
 CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 ```
 
-O script consulta cada exemplo uma vez, busca o melhor `T` entre `0.25` e `5.0` por log-verossimilhança negativa e imprime a acurácia, o ECE de 5 faixas antes e depois, o `CHOOSE_LLM_TEMPERATURE` sugerido e uma tabela ligando `CHOOSE_THRESHOLD` (`0.5` a `0.9`) ao percentual de decisões automáticas e à acurácia delas. Escolha o menor limiar que entregue a acurácia desejada.
+Para checar regressões de calibração (usado também no workflow manual `.github/workflows/calibration-guard.yml` com `scripts/calib.golden.jsonl` e `scripts/calib.baseline.json`):
+
+```bash
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- scripts/calib.golden.jsonl --baseline scripts/calib.baseline.json --report calibration-report.md
+```
+
+O script consulta cada exemplo uma vez, busca o melhor `T` entre `0.25` e `5.0` por log-verossimilhança negativa e imprime a acurácia, o ECE de 5 faixas antes e depois, o `CHOOSE_LLM_TEMPERATURE` sugerido, uma comparação de ECE com calibração isotônica (PAVA com validação cruzada), uma tabela de conjuntos de predição conformais (`uncertain` quando o conjunto plausível não tem exatamente 1 opção) e a tabela ligando `CHOOSE_THRESHOLD` (`0.5` a `0.9`) ao percentual de decisões automáticas e à acurácia delas. Escolha o menor limiar que entregue a acurácia desejada (ou o corte conformal `1 - q` sugerido para o `alpha` escolhido).
 
 - O `T` encontrado vale apenas para aquele modelo e formato de prompt. Recalibre se um dos dois mudar.
 - A calibração vale apenas para o modo `single`. As notas Sim/Não do modo `multi` nunca passam por `CHOOSE_LLM_TEMPERATURE`.
@@ -314,6 +335,8 @@ Tanto as instruções do handshake quanto a skill também avisam quando não cha
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Manifestos do plugin e do marketplace do Claude Code
+├── .github/workflows/
+│   └── testes.yml           # Typecheck e testes em todo PR e push na main (Node 22)
 ├── .mcp.json                # Registro do servidor MCP usado pelo plugin
 ├── docs/assets/
 │   └── hero.svg             # Cabeçalho e diagrama de arquitetura em ASCII Pure Terminal
@@ -338,8 +361,16 @@ choose-mcp/
 - O Zod valida a entrada antes de qualquer chamada externa (2 a 255 opções e limiar entre `0` e `1`). Um `CHOOSE_THRESHOLD` inválido derruba o processo na partida em vez de desativar `uncertain` em silêncio.
 - A massa de logprob fora dos rótulos permitidos entra como sinal de incerteza em vez de ser descartada na renormalização, então a saída dispensa campos extras.
 - A ferramenta `choose` declara `outputSchema` e retorna `structuredContent` junto do texto JSON, para que clientes validem respostas tipadas.
-- Falhas nas APIs voltam ao agente como `isError: true`, permitindo nova tentativa ou aviso ao usuário. O backend `llm` tenta de novo respostas HTTP `429` e `5xx` duas vezes (backoff de `1s` e `2s`) antes de falhar.
-- `npm test` roda offline sem custo: `test/e2e.mjs` sobe um servidor HTTP local que simula tanto a API da TypeSafe quanto uma API compatível com OpenAI, conecta um cliente MCP real via stdio e testa os dois modos, os dois backends, temperature scaling, fallback por amostragem e casos de erro.
+- Falhas nas APIs voltam ao agente como `isError: true`, permitindo nova tentativa ou aviso ao usuário. Os dois backends usam a mesma função `post()`: timeout por chamada e até duas novas tentativas em HTTP `429` e `5xx` (backoff de `1s` e `2s`). Outros erros e timeouts falham na hora.
+- `npm test` roda offline sem custo: `test/e2e.mjs` sobe um servidor HTTP local que simula tanto a API da TypeSafe quanto uma API compatível com OpenAI, conecta um cliente MCP real via stdio e testa os dois modos, os dois backends, temperature scaling, fallback por amostragem, timeout, novas tentativas e casos de erro.
+
+## Publicação no npm
+
+O workflow [`publicar.yml`](.github/workflows/publicar.yml) publica no npm quando uma tag `v*` é criada. Ele para antes de publicar se a tag não bater com a versão do `package.json`, se o commit estiver fora da `main` ou se os testes falharem.
+
+1. Na primeira vez, cadastre o repositório em npmjs.com, em **Settings > Trusted publishing** do pacote: GitHub Actions, usuário `PedroRamosPereira`, repositório `choose-mcp`, workflow `publicar.yml`, com `npm publish` permitido. O cadastro expira se a primeira publicação não acontecer em 2 dias.
+2. Suba a versão no `package.json`, no `package-lock.json` e no `.claude-plugin/plugin.json` e junte na `main`.
+3. Crie uma release no GitHub com a tag da versão, como `v1.0.2`.
 
 ## Licença
 
