@@ -165,6 +165,8 @@ await fails({ CHOOSE_BACKEND: "typesafe", TYPESAFE_API_KEY: "   ", TYPESAFE_BASE
 assert.equal((await (await connect({ TYPESAFE_API_KEY: "   ", CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 for (const v of ["0", "-2", "1.5", "abc", "Infinity"])
   await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_CONCURRENCY: v, ...LLM }, SINGLE, /CHOOSE_LLM_CONCURRENCY/);
+for (const v of ["-3", "abc", "2.5", "Infinity"])
+  await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: v, ...LLM }, SINGLE, /CHOOSE_LLM_SAMPLES/);
 
 // Both backends share the same policy: per-call timeout, and 2 retries on 429/5xx only.
 {
