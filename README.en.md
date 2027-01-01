@@ -54,6 +54,15 @@ npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
+### Publishing to the official MCP Registry
+
+Official Registry metadata lives in `server.json` and the `mcpName` field in `package.json`. After publishing a new version to npm (with `server.json` updated to the same version), publish to the Registry with `mcp-publisher`:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Why use it
 
 Agents constantly pick between fixed options: which subagent gets a task, how much reasoning effort a ticket needs, which draft is better, or which files matter for a bug. When an LLM decides inline inside its own reply, you get an answer with no probability distribution and no explicit signal that the call was close.
@@ -194,6 +203,8 @@ Backend mechanics:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | both | auto | `typesafe` or `llm` |
 | `CHOOSE_THRESHOLD` | both | `0.6` | Minimum confidence before setting `uncertain: true`, between `0` and `1` |
+| `CHOOSE_CACHE_DIR` | both | | Directory for on-disk cache of identical decisions (disabled when empty) |
+| `CHOOSE_CACHE_TTL_MS` | both | `3600000` | Lifetime in milliseconds of each disk cache entry |
 | `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Jev model version |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | Base URL for the TypeSafe API |
@@ -203,7 +214,7 @@ Backend mechanics:
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Per-request timeout in milliseconds |
+| `CHOOSE_LLM_TIMEOUT_MS` | both | `60000` | Per-request timeout in milliseconds (also applies to Jev, despite the name) |
 
 ### Notes on the `llm` backend
 
@@ -313,6 +324,8 @@ Both the handshake instructions and the skill also tell the agent when not to ca
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Claude Code plugin and marketplace manifests
+├── .github/workflows/
+│   └── testes.yml           # Typecheck and tests on every PR and push to main (Node 22)
 ├── .mcp.json                # MCP server registration used by the plugin
 ├── docs/assets/
 │   └── hero.svg             # ASCII Pure Terminal header and architecture diagram
@@ -337,8 +350,16 @@ choose-mcp/
 - Zod validates inputs before any API call (2 to 255 options, threshold in `0..1`). An invalid `CHOOSE_THRESHOLD` fails fast at startup instead of silently turning off `uncertain`.
 - Logprob mass outside the allowed labels counts toward uncertainty instead of being normalized away, so the output format needs no extra field.
 - The `choose` tool declares an `outputSchema` and returns `structuredContent` alongside JSON text so clients can validate typed responses.
-- Upstream failures return to the agent as `isError: true` so it can recover or report back. The `llm` backend retries HTTP `429` and `5xx` responses twice (`1s`, `2s` backoff) before failing.
-- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, and error paths.
+- Upstream failures return to the agent as `isError: true` so it can recover or report back. Both backends share one `post()` function: a per-request timeout and up to two retries on HTTP `429` and `5xx` (`1s`, `2s` backoff). Other errors and timeouts fail right away.
+- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, timeouts, retries, and error paths.
+
+## Publishing to npm
+
+The [`publicar.yml`](.github/workflows/publicar.yml) workflow publishes to npm when a `v*` tag is created. It stops before publishing if the tag does not match the `package.json` version, if the commit is not on `main`, or if the tests fail.
+
+1. The first time, register the repository on npmjs.com, under the package's **Settings > Trusted publishing**: GitHub Actions, user `PedroRamosPereira`, repository `choose-mcp`, workflow `publicar.yml`, with `npm publish` allowed. The registration expires if the first publish does not happen within 2 days.
+2. Bump the version in `package.json`, `package-lock.json` and `.claude-plugin/plugin.json` and merge it into `main`.
+3. Create a GitHub release with the version tag, such as `v1.0.2`.
 
 ## License
 
