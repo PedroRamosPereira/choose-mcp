@@ -256,7 +256,7 @@ CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- scripts/calib.golden.j
 The script queries each example once, searches `T` between `0.25` and `5.0` by negative log-likelihood, and prints accuracy, 5-bin ECE before and after scaling, the suggested `CHOOSE_LLM_TEMPERATURE`, an ECE comparison with isotonic calibration (cross-validated PAVA), a conformal prediction sets table (`uncertain` when the plausible set size is not 1), and a table mapping `CHOOSE_THRESHOLD` (`0.5` to `0.9`) to the share of automatic decisions and their accuracy. Pick the lowest threshold that meets the accuracy you want (or the conformal cutoff `1 - q` for your chosen `alpha`).
 
 - The fitted `T` applies only to that model and prompt shape. Recalibrate if either changes.
-- Calibration applies to `single` mode only. `multi` Yes/No scores are never scaled by `CHOOSE_LLM_TEMPERATURE`.
+- Tuning `CHOOSE_LLM_TEMPERATURE` applies to `single` mode only. To measure `CHOOSE_THRESHOLD` in `multi` mode, pass a JSONL with `"approved": [...]` (see [`scripts/calib.multi.example.jsonl`](scripts/calib.multi.example.jsonl)): the script auto-detects the format (or use `--mode multi`) and prints precision, recall, F1, binary ECE, and the accuracy-by-threshold table.
 - If `T` lands at the edge of the search range (`0.25` or `4.95+`), the script warns you: you likely need more examples, or the model is a poor fit for the task.
 
 ## Client setup

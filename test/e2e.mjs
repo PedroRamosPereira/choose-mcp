@@ -317,6 +317,38 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   }
 }
 
+// Calibrating "multi" mode with approved lists.
+{
+  const [{ default: os }, { default: path }, { execFile }, { promisify }] = await Promise.all([
+    import("node:os"),
+    import("node:path"),
+    import("node:child_process"),
+    import("node:util"),
+  ]);
+  const runFile = promisify(execFile);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-multi-calib-"));
+  const file = path.join(dir, "multi.jsonl");
+  try {
+    const lines = [
+      { context: "x", question: "Relevant?", options: { a: "1", b: "2", c: "3" }, approved: ["a", "b"] },
+      { context: "y", question: "Relevant?", options: { a: "1", b: "2", c: "3" }, approved: ["a"] },
+    ];
+    fs.writeFileSync(file, lines.map((x) => JSON.stringify(x)).join("\n") + "\n", "utf8");
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", file], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /mode: multi/);
+    assert.match(stdout, /examples: 2 \(6 option decisions\)/);
+    assert.match(stdout, /precision=.*recall=.*F1=/);
+    assert.match(stdout, /ECE \(Yes\/No\):/);
+    assert.match(stdout, /CHOOSE_THRESHOLD/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // LLM backend, auto-detected (no TypeSafe key).
 assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 
