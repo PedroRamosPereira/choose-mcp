@@ -246,6 +246,12 @@ Run the calibration script:
 CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 ```
 
+To guard against calibration regressions (also wired into the manual `.github/workflows/calibration-guard.yml` workflow with `scripts/calib.golden.jsonl` and `scripts/calib.baseline.json`):
+
+```bash
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- scripts/calib.golden.jsonl --baseline scripts/calib.baseline.json --report calibration-report.md
+```
+
 The script queries each example once, searches `T` between `0.25` and `5.0` by negative log-likelihood, and prints accuracy, 5-bin ECE before and after scaling, the suggested `CHOOSE_LLM_TEMPERATURE`, an ECE comparison with isotonic calibration (cross-validated PAVA), a conformal prediction sets table (`uncertain` when the plausible set size is not 1), and a table mapping `CHOOSE_THRESHOLD` (`0.5` to `0.9`) to the share of automatic decisions and their accuracy. Pick the lowest threshold that meets the accuracy you want (or the conformal cutoff `1 - q` for your chosen `alpha`).
 
 - The fitted `T` applies only to that model and prompt shape. Recalibrate if either changes.
