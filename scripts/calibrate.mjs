@@ -11,7 +11,12 @@ if (!process.env.CHOOSE_LLM_MODEL?.trim()) { console.error("CHOOSE_LLM_MODEL is 
 
 const rows = fs.readFileSync(file, "utf8").split("\n").map((l, i) => [l, i + 1]).filter(([l]) => l.trim()).map(([l, line]) => {
   const r = JSON.parse(l);
+  assert.ok(r && typeof r === "object" && !Array.isArray(r), `line ${line}: example must be a JSON object`);
+  assert.ok(r.context !== undefined && r.context !== null, `line ${line}: "context" is required`);
+  assert.ok(typeof r.question === "string" && r.question.trim().length > 0, `line ${line}: "question" must be a non-empty string`);
   assert.ok(r.options && typeof r.options === "object" && !Array.isArray(r.options) && typeof r.answer === "string" && Object.hasOwn(r.options, r.answer), `line ${line}: "answer" must be one of the options`);
+  const count = Object.keys(r.options).length;
+  assert.ok(count >= 2 && count <= 26, `line ${line}: expected 2 to 26 options (got ${count})`);
   return r;
 });
 assert.ok(rows.length >= 2, "need at least 2 examples (50-200 recommended)");
