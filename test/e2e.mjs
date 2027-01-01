@@ -19,6 +19,9 @@ assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
 near(scale({ A: 0.7, B: 0.3 }, 1e-320).A, 1);
 near(scale({ A: 0.7, B: 0.3 }, 1e-320).B, 0);
 near(scale({ A: 0.5, B: 0.5 }, 1e-320).A, 0.5);
+near(labelMass([{ token: "A", logprob: -Infinity }, { token: "B", logprob: Math.log(0.5) }], ["A", "B"]).A, 0);
+for (const bad of [{ token: "A", logprob: null }, { token: "A", logprob: NaN }, { token: "A", logprob: Infinity }, { token: null, logprob: -0.1 }])
+  assert.throws(() => labelMass([bad], ["A", "B"]), /Invalid top_logprobs/);
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
