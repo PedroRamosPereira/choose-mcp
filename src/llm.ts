@@ -4,8 +4,8 @@ export type Question = { type: "choice" | "noul"; instructions: string; criteria
 type Top = { token: string; logprob: number };
 
 const BASE = process.env.CHOOSE_LLM_BASE_URL?.trim() || "http://localhost:11434/v1";
-const MODEL = process.env.CHOOSE_LLM_MODEL;
-const KEY = process.env.CHOOSE_LLM_API_KEY;
+const MODEL = process.env.CHOOSE_LLM_MODEL?.trim() || undefined;
+const KEY = process.env.CHOOSE_LLM_API_KEY?.trim() || undefined;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
@@ -31,27 +31,29 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
   const entries = Object.entries(mass);
   const max = entries.reduce((m, [, v]) => Math.max(m, v), 0);
   if (!(max > 0)) return Object.fromEntries(entries.map(([k]) => [k, 0]));
-  const pow = entries.map(([k, m]) => [k, (m / max) ** (1 / temp)] as const);
+  const inv = 1 / temp;
+  const pow = entries.map(([k, m]) => [k, Number.isFinite(inv) ? (m / max) ** inv : m === max ? 1 : 0] as const);
   const z = pow.reduce((s, [, v]) => s + v, 0);
   return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
 
-async function chat(body: object): Promise<any> {
+// Shared by both backends: JSON POST with a per-call timeout and 2 retries on 429/5xx. "name" labels errors.
+export async function post(name: string, url: string, key: string | undefined, body: object): Promise<any> {
+  // Above 2^31-1 Node timers overflow and fire after 1 ms.
+  if (!(Number.isInteger(TIMEOUT) && TIMEOUT > 0 && TIMEOUT <= 2147483647))
+    throw new Error("CHOOSE_LLM_TIMEOUT_MS must be a whole number of milliseconds from 1 to 2147483647");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (KEY) headers.Authorization = `Bearer ${KEY}`;
+  if (key) headers.Authorization = `Bearer ${key}`;
   for (let i = 0; ; i++) {
-    const r = await fetch(`${BASE.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model: MODEL, ...body }),
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
+    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
     if (r.ok) return r.json();
     // ponytail: 2 fixed retries on 429/5xx, no Retry-After parsing.
-    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`LLM ${r.status}: ${await r.text()}`);
+    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`${name} ${r.status}: ${await r.text()}`);
     await new Promise((ok) => setTimeout(ok, 1000 * 2 ** i));
   }
 }
+
+const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body });
 
 async function ask(prompt: string, labels: string[]): Promise<Record<string, number>> {
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }];
@@ -63,6 +65,7 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   }
   if (!(SAMPLES > 0))
     throw new Error("The LLM API returned no logprobs. Use a server that exposes them (OpenAI non-reasoning models, vLLM, llama.cpp, Ollama >= 0.12.11) or set CHOOSE_LLM_SAMPLES (e.g. 5) to estimate by sampling.");
+  if (!Number.isInteger(SAMPLES)) throw new Error("CHOOSE_LLM_SAMPLES must be a whole number");
   // Sampling fallback: each answer weighs 1/N, so labelMass turns counts into frequencies.
   const outs = await Promise.all(Array.from({ length: SAMPLES }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
   return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
@@ -96,11 +99,12 @@ function toAnswer(q: Question, mass: Record<string, number>) {
 // ponytail: tiny worker pool, no queue library.
 async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
-  let next = 0;
+  let next = 0, failed = false;
   const workers = Array.from({ length: Math.max(1, Math.min(limit || 1, items.length)) }, async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const k = next++;
-      out[k] = await f(items[k]);
+      try { out[k] = await f(items[k]); }
+      catch (e) { failed = true; throw e; }
     }
   });
   await Promise.all(workers);
