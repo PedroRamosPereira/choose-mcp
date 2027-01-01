@@ -340,6 +340,14 @@ choose-mcp/
 - Upstream failures return to the agent as `isError: true` so it can recover or report back. The `llm` backend retries HTTP `429` and `5xx` responses twice (`1s`, `2s` backoff) before failing.
 - `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, and error paths.
 
+## Publishing to npm
+
+The [`publicar.yml`](.github/workflows/publicar.yml) workflow publishes to npm when a `v*` tag is created. It stops before publishing if the tag does not match the `package.json` version, if the commit is not on `main`, or if the tests fail.
+
+1. The first time, register the repository on npmjs.com, under the package's **Settings > Trusted publishing**: GitHub Actions, user `PedroRamosPereira`, repository `choose-mcp`, workflow `publicar.yml`, with `npm publish` allowed. The registration expires if the first publish does not happen within 2 days.
+2. Bump the version in `package.json`, `package-lock.json` and `.claude-plugin/plugin.json` and merge it into `main`.
+3. Create a GitHub release with the version tag, such as `v1.0.2`.
+
 ## License
 
 [ISC](LICENSE) © Pedro Ramos Pereira
