@@ -156,6 +156,33 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
 // LLM backend, auto-detected (no TypeSafe key).
 assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 
+// Disk decision cache: identical calls reuse the cached decision until TTL expires.
+{
+  const [{ default: os }, { default: path }] = await Promise.all([import("node:os"), import("node:path")]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-cache-"));
+  try {
+    const start = hits.fake ?? 0;
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_CACHE_DIR: dir, CHOOSE_CACHE_TTL_MS: "60000", ...LLM });
+    const first = await call({ ...SINGLE, context: { a: 1, b: 2 } });
+    assert.equal(hits.fake - start, 1);
+    const second = await call({ ...SINGLE, context: { b: 2, a: 1 } });
+    assert.equal(hits.fake - start, 1);
+    assert.deepEqual(second, first);
+    await call({ ...SINGLE, context: { a: 1, b: 3 } });
+    assert.equal(hits.fake - start, 2);
+
+    const ttlStart = hits.fake ?? 0;
+    const short = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_CACHE_DIR: dir, CHOOSE_CACHE_TTL_MS: "50", ...LLM });
+    await short.call({ ...SINGLE, context: { ttl: "test" } });
+    assert.equal(hits.fake - ttlStart, 1);
+    await new Promise((r) => setTimeout(r, 80));
+    await short.call({ ...SINGLE, context: { ttl: "test" } });
+    assert.equal(hits.fake - ttlStart, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // Failure cases come back as isError.
 async function fails(env, args, re) {
   const r = await (await connect(env)).raw(args);

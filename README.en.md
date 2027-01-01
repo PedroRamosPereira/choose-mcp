@@ -203,6 +203,8 @@ Backend mechanics:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | both | auto | `typesafe` or `llm` |
 | `CHOOSE_THRESHOLD` | both | `0.6` | Minimum confidence before setting `uncertain: true`, between `0` and `1` |
+| `CHOOSE_CACHE_DIR` | both | | Directory for on-disk cache of identical decisions (disabled when empty) |
+| `CHOOSE_CACHE_TTL_MS` | both | `3600000` | Lifetime in milliseconds of each disk cache entry |
 | `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Jev model version |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | Base URL for the TypeSafe API |
