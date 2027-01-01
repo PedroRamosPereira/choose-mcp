@@ -54,6 +54,15 @@ npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
+### Publishing to the official MCP Registry
+
+Official Registry metadata lives in `server.json` and the `mcpName` field in `package.json`. After publishing a new version to npm (with `server.json` updated to the same version), publish to the Registry with `mcp-publisher`:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Why use it
 
 Agents constantly pick between fixed options: which subagent gets a task, how much reasoning effort a ticket needs, which draft is better, or which files matter for a bug. When an LLM decides inline inside its own reply, you get an answer with no probability distribution and no explicit signal that the call was close.

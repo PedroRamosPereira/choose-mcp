@@ -98,6 +98,20 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   assert.ok((await raw({ context: "x", question: "?", options: { only: "one" } })).isError);
 }
 
+// MCP Registry metadata stays consistent with package.json.
+{
+  const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+  const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
+  assert.equal(pkg.mcpName, "io.github.PedroRamosPereira/choose-mcp");
+  assert.equal(srv.name, pkg.mcpName);
+  assert.equal(srv.version, pkg.version);
+  assert.ok(srv.description.length > 0 && srv.description.length <= 100);
+  assert.equal(srv.packages?.[0]?.registryType, "npm");
+  assert.equal(srv.packages?.[0]?.identifier, pkg.name);
+  assert.equal(srv.packages?.[0]?.version, pkg.version);
+  assert.equal(srv.packages?.[0]?.transport?.type, "stdio");
+}
+
 // LLM backend, explicit.
 {
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM });
