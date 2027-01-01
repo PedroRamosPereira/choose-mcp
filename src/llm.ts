@@ -31,7 +31,8 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
   const entries = Object.entries(mass);
   const max = entries.reduce((m, [, v]) => Math.max(m, v), 0);
   if (!(max > 0)) return Object.fromEntries(entries.map(([k]) => [k, 0]));
-  const pow = entries.map(([k, m]) => [k, (m / max) ** (1 / temp)] as const);
+  const inv = 1 / temp;
+  const pow = entries.map(([k, m]) => [k, Number.isFinite(inv) ? (m / max) ** inv : m === max ? 1 : 0] as const);
   const z = pow.reduce((s, [, v]) => s + v, 0);
   return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
