@@ -9,9 +9,9 @@ const file = process.argv[2];
 if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl"); process.exit(1); }
 if (!process.env.CHOOSE_LLM_MODEL?.trim()) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
 
-const rows = fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).map((l, i) => {
+const rows = fs.readFileSync(file, "utf8").split("\n").map((l, i) => [l, i + 1]).filter(([l]) => l.trim()).map(([l, line]) => {
   const r = JSON.parse(l);
-  assert.ok(r.options && typeof r.options === "object" && !Array.isArray(r.options) && typeof r.answer === "string" && Object.hasOwn(r.options, r.answer), `line ${i + 1}: "answer" must be one of the options`);
+  assert.ok(r.options && typeof r.options === "object" && !Array.isArray(r.options) && typeof r.answer === "string" && Object.hasOwn(r.options, r.answer), `line ${line}: "answer" must be one of the options`);
   return r;
 });
 assert.ok(rows.length >= 2, "need at least 2 examples (50-200 recommended)");
