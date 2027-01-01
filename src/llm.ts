@@ -14,7 +14,7 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SYSTEM = "You are a classifier. Reply with exactly one of the allowed labels and nothing else.";
 
 // " A", "**A", "a)" -> "a". First word only, so sampled text like "B) codex" also works.
-const norm = (s: string) => (s.trim().split(/\s+/)[0] ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+const norm = (s: string) => (s.replace(/^[^\p{L}\p{N}]+/u, "").split(/\s+/)[0] ?? "").replace(/[^\p{L}\p{N}]+$/u, "").toLowerCase();
 
 // Probability mass per label, summing token variants. Tokens outside the labels are left out (that gap is the "coverage" signal).
 export function labelMass(top: Top[], labels: string[]): Record<string, number> {
