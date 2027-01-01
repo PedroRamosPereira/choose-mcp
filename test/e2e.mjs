@@ -400,6 +400,44 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   }
 }
 
+// Local decision log + choose_feedback + calibration directly from the log JSONL.
+{
+  const [{ default: os }, { default: path }, { execFile }, { promisify }] = await Promise.all([
+    import("node:os"),
+    import("node:path"),
+    import("node:child_process"),
+    import("node:util"),
+  ]);
+  const runFile = promisify(execFile);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-log-"));
+  const logFile = path.join(dir, "decisions.jsonl");
+  try {
+    const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LOG_PATH: logFile, ...LLM });
+    const c = clients.at(-1);
+    const toolNames = (await c.listTools()).tools.map((t) => t.name);
+    assert.deepEqual(toolNames, ["choose", "choose_feedback"]);
+
+    const d1 = await call(SINGLE);
+    assert.ok(d1.decisionId);
+    const fb1 = JSON.parse((await c.callTool({ name: "choose_feedback", arguments: { decisionId: d1.decisionId, correct: true } })).content[0].text);
+    assert.deepEqual(fb1, { recorded: true, decisionId: d1.decisionId });
+
+    const d2 = await call({ ...SINGLE, context: { task: "write docs" } });
+    const fb2 = JSON.parse((await c.callTool({ name: "choose_feedback", arguments: { correct: false, answer: "claude" } })).content[0].text);
+    assert.deepEqual(fb2, { recorded: true, decisionId: d2.decisionId });
+
+    const { stdout } = await runFile("node", ["scripts/calibrate.mjs", logFile], {
+      env: { ...clean, CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: BASE },
+      encoding: "utf8",
+    });
+    assert.match(stdout, /examples: 2/);
+    assert.match(stdout, /Suggested: CHOOSE_LLM_TEMPERATURE=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // LLM backend, auto-detected (no TypeSafe key).
 assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 

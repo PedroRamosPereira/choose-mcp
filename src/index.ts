@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
 import { cacheKey, readCache, writeCache } from "./cache.js";
 import { llm, post, type Question } from "./llm.js";
+import { findLastDecisionId, recordDecision, recordFeedback } from "./log.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const API = process.env.TYPESAFE_BASE_URL?.trim() || "https://api.typesafe.ai";
@@ -19,6 +21,8 @@ const ASK_USER = /^(1|true|yes)$/i.test(process.env.CHOOSE_ASK_USER?.trim() ?? "
 const ASK_USER_TIMEOUT_MS = Number(process.env.CHOOSE_ASK_USER_TIMEOUT_MS?.trim() || 30000);
 if (ASK_USER && (!Number.isFinite(ASK_USER_TIMEOUT_MS) || !(ASK_USER_TIMEOUT_MS > 0)))
   throw new Error("CHOOSE_ASK_USER_TIMEOUT_MS must be a finite number > 0");
+const LOG_PATH = process.env.CHOOSE_LOG_PATH?.trim() || "";
+let lastDecisionId: string | undefined;
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
 const hasTypesafeKey = Boolean(process.env.TYPESAFE_API_KEY?.trim());
 const hasLlmModel = Boolean(process.env.CHOOSE_LLM_MODEL?.trim());
@@ -215,17 +219,76 @@ server.registerTool(
       elicited: z.boolean().optional(),
       source: z.enum(["logprobs", "sampling"]).optional(),
       note: z.string().optional(),
+      decisionId: z.string().optional(),
     },
   },
   async (args) => {
     try {
       const base = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
-      const r = await maybeAskUser(args, base);
+      const asked = await maybeAskUser(args, base);
+      let r: Record<string, unknown> = asked;
+      if (LOG_PATH) {
+        const decisionId = randomUUID();
+        lastDecisionId = decisionId;
+        recordDecision(LOG_PATH, {
+          id: decisionId,
+          mode: args.mode,
+          context: args.context,
+          question: args.question,
+          options: args.options,
+          ...(asked as {
+            choice?: string;
+            confidence?: number;
+            approved?: string[];
+            doubtful?: string[];
+            probabilities: Record<string, number>;
+            uncertain: boolean;
+          }),
+        });
+        r = { ...asked, decisionId };
+      }
       return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
     } catch (e) {
       return { isError: true, content: [{ type: "text", text: String(e) }] };
     }
   },
 );
+
+if (LOG_PATH) {
+  server.registerTool(
+    "choose_feedback",
+    {
+      title: "Record feedback on a decision",
+      description: "Record whether a previous local choose decision was right (stored only in CHOOSE_LOG_PATH for local calibration).",
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      inputSchema: {
+        decisionId: z.string().min(1).optional(),
+        correct: z.boolean(),
+        answer: z.string().min(1).optional(),
+        note: z.string().optional(),
+      },
+      outputSchema: {
+        recorded: z.boolean(),
+        decisionId: z.string(),
+      },
+    },
+    async (args) => {
+      try {
+        const id = args.decisionId ?? lastDecisionId ?? findLastDecisionId(LOG_PATH);
+        if (!id) throw new Error("No decisionId provided and no prior decision found in CHOOSE_LOG_PATH.");
+        recordFeedback(LOG_PATH, {
+          id,
+          correct: args.correct,
+          ...(args.answer ? { answer: args.answer } : {}),
+          ...(args.note ? { note: args.note } : {}),
+        });
+        const r = { recorded: true, decisionId: id };
+        return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+      } catch (e) {
+        return { isError: true, content: [{ type: "text", text: String(e) }] };
+      }
+    },
+  );
+}
 
 await server.connect(new StdioServerTransport());

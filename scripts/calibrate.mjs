@@ -24,7 +24,30 @@ const file = argv.find((a, i) => !skipIdx.has(i) && !a.startsWith("--"));
 if (!file) { console.error("Usage: node scripts/calibrate.mjs calib.jsonl [--mode single|multi] [--baseline file.json] [--report out.md]"); process.exit(1); }
 if (!process.env.CHOOSE_LLM_MODEL?.trim()) { console.error("CHOOSE_LLM_MODEL is not set"); process.exit(1); }
 
-const rawLines = fs.readFileSync(file, "utf8").split("\n").map((l, i) => [l, i + 1]).filter(([l]) => l.trim()).map(([l, line]) => ({ r: JSON.parse(l), line }));
+const parsedLines = fs.readFileSync(file, "utf8").split("\n").map((l, i) => [l, i + 1]).filter(([l]) => l.trim()).map(([l, line]) => ({ r: JSON.parse(l), line }));
+const isLog = parsedLines.some(({ r }) => r && typeof r === "object" && !Array.isArray(r) && (r.type === "decision" || r.type === "feedback"));
+let rawLines;
+if (isLog) {
+  const decisions = new Map();
+  const feedback = new Map();
+  for (const { r, line } of parsedLines) {
+    if (r && typeof r === "object" && !Array.isArray(r)) {
+      if (r.type === "decision" && r.mode === "single" && typeof r.id === "string") decisions.set(r.id, { r, line });
+      if (r.type === "feedback" && typeof r.id === "string") feedback.set(r.id, r);
+    }
+  }
+  rawLines = [];
+  for (const [id, { r: d, line }] of decisions) {
+    const fb = feedback.get(id);
+    if (!fb) continue;
+    const answer = fb.answer ?? (fb.correct ? d.choice : undefined);
+    if (typeof answer === "string" && d.options && typeof d.options === "object" && !Array.isArray(d.options) && Object.hasOwn(d.options, answer)) {
+      rawLines.push({ r: { context: d.context, question: d.question, options: d.options, answer }, line });
+    }
+  }
+} else {
+  rawLines = parsedLines;
+}
 assert.ok(rawLines.length >= 2, "need at least 2 examples (50-200 recommended)");
 
 const mode = explicitMode ?? (rawLines.every(({ r }) => r && typeof r === "object" && !Array.isArray(r) && Array.isArray(r.approved)) ? "multi" : "single");
