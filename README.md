@@ -340,6 +340,14 @@ choose-mcp/
 - Falhas nas APIs voltam ao agente como `isError: true`, permitindo nova tentativa ou aviso ao usuário. O backend `llm` tenta de novo respostas HTTP `429` e `5xx` duas vezes (backoff de `1s` e `2s`) antes de falhar.
 - `npm test` roda offline sem custo: `test/e2e.mjs` sobe um servidor HTTP local que simula tanto a API da TypeSafe quanto uma API compatível com OpenAI, conecta um cliente MCP real via stdio e testa os dois modos, os dois backends, temperature scaling, fallback por amostragem e casos de erro.
 
+## Publicação no npm
+
+O workflow [`publicar.yml`](.github/workflows/publicar.yml) publica no npm quando uma tag `v*` é criada. Ele para antes de publicar se a tag não bater com a versão do `package.json`, se o commit estiver fora da `main` ou se os testes falharem.
+
+1. Na primeira vez, cadastre o repositório em npmjs.com, em **Settings > Trusted publishing** do pacote: GitHub Actions, usuário `PedroRamosPereira`, repositório `choose-mcp`, workflow `publicar.yml`, com `npm publish` permitido. O cadastro expira se a primeira publicação não acontecer em 2 dias.
+2. Suba a versão no `package.json`, no `package-lock.json` e no `.claude-plugin/plugin.json` e junte na `main`.
+3. Crie uma release no GitHub com a tag da versão, como `v1.0.2`.
+
 ## Licença
 
 [ISC](LICENSE) © Pedro Ramos Pereira
