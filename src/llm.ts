@@ -4,8 +4,8 @@ export type Question = { type: "choice" | "noul"; instructions: string; criteria
 type Top = { token: string; logprob: number };
 
 const BASE = process.env.CHOOSE_LLM_BASE_URL?.trim() || "http://localhost:11434/v1";
-const MODEL = process.env.CHOOSE_LLM_MODEL;
-const KEY = process.env.CHOOSE_LLM_API_KEY;
+const MODEL = process.env.CHOOSE_LLM_MODEL?.trim() || undefined;
+const KEY = process.env.CHOOSE_LLM_API_KEY?.trim() || undefined;
 const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
@@ -14,12 +14,14 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const SYSTEM = "You are a classifier. Reply with exactly one of the allowed labels and nothing else.";
 
 // " A", "**A", "a)" -> "a". First word only, so sampled text like "B) codex" also works.
-const norm = (s: string) => (s.trim().split(/\s+/)[0] ?? "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "").toLowerCase();
+const norm = (s: string) => (s.replace(/^[^\p{L}\p{N}]+/u, "").split(/\s+/)[0] ?? "").replace(/[^\p{L}\p{N}]+$/u, "").toLowerCase();
 
 // Probability mass per label, summing token variants. Tokens outside the labels are left out (that gap is the "coverage" signal).
 export function labelMass(top: Top[], labels: string[]): Record<string, number> {
   const mass: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
   for (const t of top) {
+    if (typeof t?.token !== "string" || typeof t.logprob !== "number" || Number.isNaN(t.logprob) || t.logprob === Infinity)
+      throw new Error("Invalid top_logprobs entry: expected string token and finite or -Infinity logprob");
     const l = labels.find((x) => x.toLowerCase() === norm(t.token));
     if (l) mass[l] += Math.exp(t.logprob);
   }
@@ -31,27 +33,51 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
   const entries = Object.entries(mass);
   const max = entries.reduce((m, [, v]) => Math.max(m, v), 0);
   if (!(max > 0)) return Object.fromEntries(entries.map(([k]) => [k, 0]));
-  const pow = entries.map(([k, m]) => [k, (m / max) ** (1 / temp)] as const);
+  const inv = 1 / temp;
+  const pow = entries.map(([k, m]) => [k, Number.isFinite(inv) ? (m / max) ** inv : m === max ? 1 : 0] as const);
   const z = pow.reduce((s, [, v]) => s + v, 0);
   return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
 
-async function chat(body: object): Promise<any> {
+// Shared slot limiter so sampling fallback and multi mode together respect CHOOSE_LLM_CONCURRENCY.
+let inFlight = 0;
+const waiters: (() => void)[] = [];
+async function withSlot<T>(f: () => Promise<T>): Promise<T> {
+  const limit = Math.max(1, Number.isInteger(CONCURRENCY) && CONCURRENCY >= 1 ? CONCURRENCY : 1);
+  if (inFlight >= limit) await new Promise<void>((ok) => waiters.push(ok));
+  else inFlight++;
+  try { return await f(); }
+  finally {
+    const next = waiters.shift();
+    if (next) next();
+    else inFlight--;
+  }
+}
+
+// Shared by both backends: JSON POST with a per-call timeout and 2 retries on 429/5xx. "name" labels errors.
+export async function post(name: string, url: string, key: string | undefined, body: object, limit?: <T>(f: () => Promise<T>) => Promise<T>): Promise<any> {
+  // Above 2^31-1 Node timers overflow and fire after 1 ms.
+  if (!(Number.isInteger(TIMEOUT) && TIMEOUT > 0 && TIMEOUT <= 2147483647))
+    throw new Error("CHOOSE_LLM_TIMEOUT_MS must be a whole number of milliseconds from 1 to 2147483647");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (KEY) headers.Authorization = `Bearer ${KEY}`;
+  if (key) headers.Authorization = `Bearer ${key}`;
+  const run = limit ?? ((f) => f());
   for (let i = 0; ; i++) {
-    const r = await fetch(`${BASE.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model: MODEL, ...body }),
-      signal: AbortSignal.timeout(TIMEOUT),
+    const res = await run(async () => {
+      const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
+      if (r.ok) return { ok: true as const, json: await r.json() };
+      const retry = i < 2 && (r.status === 429 || r.status >= 500);
+      if (retry) { await r.body?.cancel(); return { ok: false as const, retry: true as const }; }
+      return { ok: false as const, retry: false as const, status: r.status, text: await r.text() };
     });
-    if (r.ok) return r.json();
+    if (res.ok) return res.json;
     // ponytail: 2 fixed retries on 429/5xx, no Retry-After parsing.
-    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`LLM ${r.status}: ${await r.text()}`);
+    if (!res.retry) throw new Error(`${name} ${res.status}: ${res.text}`);
     await new Promise((ok) => setTimeout(ok, 1000 * 2 ** i));
   }
 }
+
+const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body }, withSlot);
 
 async function ask(prompt: string, labels: string[]): Promise<Record<string, number>> {
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }];
@@ -59,10 +85,11 @@ async function ask(prompt: string, labels: string[]): Promise<Record<string, num
   const steps: { token: string; top_logprobs: Top[] }[] | undefined = r.choices?.[0]?.logprobs?.content;
   if (steps?.length) {
     const step = steps.find((s) => norm(s.token) !== "") ?? steps[0]; // skip leading "**", "(", "\n"
-    return labelMass(step.top_logprobs, labels);
+    if (Array.isArray(step?.top_logprobs)) return labelMass(step.top_logprobs, labels);
   }
   if (!(SAMPLES > 0))
     throw new Error("The LLM API returned no logprobs. Use a server that exposes them (OpenAI non-reasoning models, vLLM, llama.cpp, Ollama >= 0.12.11) or set CHOOSE_LLM_SAMPLES (e.g. 5) to estimate by sampling.");
+  if (!Number.isInteger(SAMPLES)) throw new Error("CHOOSE_LLM_SAMPLES must be a whole number");
   // Sampling fallback: each answer weighs 1/N, so labelMass turns counts into frequencies.
   const outs = await Promise.all(Array.from({ length: SAMPLES }, () => chat({ messages, max_tokens: 4, temperature: 1 })));
   return labelMass(outs.map((o) => ({ token: String(o.choices?.[0]?.message?.content ?? ""), logprob: -Math.log(SAMPLES) })), labels);
@@ -96,11 +123,12 @@ function toAnswer(q: Question, mass: Record<string, number>) {
 // ponytail: tiny worker pool, no queue library.
 async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
-  let next = 0;
+  let next = 0, failed = false;
   const workers = Array.from({ length: Math.max(1, Math.min(limit || 1, items.length)) }, async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const k = next++;
-      out[k] = await f(items[k]);
+      try { out[k] = await f(items[k]); }
+      catch (e) { failed = true; throw e; }
     }
   });
   await Promise.all(workers);
@@ -110,7 +138,8 @@ async function pool<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): P
 export async function llm(state: unknown, questions: Record<string, Question>): Promise<{ answers: Record<string, any> }> {
   if (!MODEL) throw new Error("CHOOSE_LLM_MODEL is not set. Example: CHOOSE_LLM_MODEL=qwen2.5:7b-instruct (Ollama) or CHOOSE_LLM_MODEL=gpt-4.1-mini with CHOOSE_LLM_BASE_URL=https://api.openai.com/v1.");
   if (!Number.isFinite(TEMP) || !(TEMP > 0)) throw new Error("CHOOSE_LLM_TEMPERATURE must be a finite number > 0");
-  if (!Number.isInteger(SAMPLES) || SAMPLES < 0) throw new Error("CHOOSE_LLM_SAMPLES must be a non-negative whole number");
+  if (!Number.isInteger(CONCURRENCY) || CONCURRENCY < 1) throw new Error("CHOOSE_LLM_CONCURRENCY must be a positive whole number");
+  if (!Number.isInteger(SAMPLES) || SAMPLES < 0) throw new Error("CHOOSE_LLM_SAMPLES must be a whole number >= 0");
   const ctx = typeof state === "string" ? state : JSON.stringify(state, null, 2);
   const entries = await pool(Object.entries(questions), CONCURRENCY, async ([k, q]) => [k, toAnswer(q, await massFor(ctx, q))] as const);
   return { answers: Object.fromEntries(entries) };
