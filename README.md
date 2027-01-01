@@ -163,7 +163,7 @@ mode: "multi"   (limiar padrão = 0.6)
 
 | Modo | O que é perguntado | Uso típico | Saída |
 | --- | --- | --- | --- |
-| `single` | Uma pergunta `choice` com todas as opções | Roteamento de tarefa, escolha de esforço ou modelo, seleção do melhor rascunho | `{ choice, confidence, probabilities, uncertain }` |
+| `single` | Uma pergunta `choice` com todas as opções | Roteamento de tarefa, escolha de esforço ou modelo, seleção do melhor rascunho | `{ choice, confidence, runnerUp, margin, probabilities, uncertain }` |
 | `multi` | Uma pergunta Sim/Não por opção | Filtrar arquivos, issues ou resultados de busca | `{ approved, probabilities, doubtful, uncertain }` |
 
 No modo `multi`, opções com probabilidade `>= 0.5` entram em `approved`, ordenadas da maior para a menor. Valores perto de `0.5` indicam dúvida: com o limiar padrão de `0.6`, qualquer item estritamente entre `0.4` e `0.6` entra em `doubtful` e liga `uncertain: true`. Um limiar de `0.5` ou menor desativa `doubtful`, da mesma forma que nunca marca dúvida em uma decisão `single` de duas opções (onde a vencedora tem pelo menos `0.5`).
