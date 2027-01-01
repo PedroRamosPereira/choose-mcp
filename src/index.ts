@@ -68,21 +68,27 @@ export async function choose(a: {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
-    const { choice, confidence, probabilities } = answers.q as {
+    const { choice, confidence, probabilities, source, samples } = answers.q as {
       choice: string;
       confidence: number;
       probabilities: Record<string, number>;
+      source?: "logprobs" | "sampling";
+      samples?: number;
     };
     const runnerUp = Object.keys(probabilities)
       .filter((k) => k !== choice)
       .sort((x, y) => (probabilities[y] ?? 0) - (probabilities[x] ?? 0))[0];
     const margin = runnerUp !== undefined ? Math.max(0, (probabilities[choice] ?? 0) - (probabilities[runnerUp] ?? 0)) : undefined;
+    const samplingMeta = source === "sampling"
+      ? { source: "sampling" as const, note: `Estimated by sampling (N=${samples}); confidence moves in steps of 1/${samples}.` }
+      : {};
     result = {
       choice,
       confidence,
       ...(runnerUp !== undefined ? { runnerUp, margin } : {}),
       probabilities,
       uncertain: confidence < a.threshold,
+      ...samplingMeta,
     };
   } else {
     const names = Object.keys(a.options);
@@ -94,7 +100,11 @@ export async function choose(a: {
     const approved = names.filter((n) => probabilities[n] >= 0.5).sort((x, y) => probabilities[y] - probabilities[x]);
     // Noul near 0.5 = real doubt between yes and no. With threshold 0.6, doubtful = between 0.4 and 0.6.
     const doubtful = names.filter((n) => probabilities[n] > 1 - a.threshold && probabilities[n] < a.threshold);
-    result = { approved, probabilities, doubtful, uncertain: doubtful.length > 0 };
+    const sampled = Object.values(answers).find((x: any) => x.source === "sampling");
+    const samplingMeta = sampled
+      ? { source: "sampling" as const, note: `Estimated by sampling (N=${sampled.samples}); confidence moves in steps of 1/${sampled.samples}.` }
+      : {};
+    result = { approved, probabilities, doubtful, uncertain: doubtful.length > 0, ...samplingMeta };
   }
   if (key) writeCache(CACHE_DIR, key, result, CACHE_TTL_MS);
   return result;
@@ -201,6 +211,8 @@ server.registerTool(
       probabilities: z.record(z.string(), z.number()),
       uncertain: z.boolean(),
       elicited: z.boolean().optional(),
+      source: z.enum(["logprobs", "sampling"]).optional(),
+      note: z.string().optional(),
     },
   },
   async (args) => {

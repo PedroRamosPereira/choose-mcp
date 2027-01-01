@@ -215,6 +215,7 @@ Como cada backend opera:
 | `CHOOSE_LLM_API_KEY` | llm | | Enviada como token Bearer quando definida |
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Temperature scaling pós-processamento para calibrar `single` (não é a temperatura de amostragem) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | Quando `> 0`, estima probabilidades amostrando `N` respostas se a API não devolver logprobs |
+| `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Amostras usadas no fallback automático quando a API retorna HTTP 400 recusando `logprobs` (`0` desliga) |
 | `CHOOSE_LLM_EARLY_STOP` | llm | `0` | Quando `1`, interrompe a amostragem cedo se as primeiras respostas concordarem ou a maioria já estiver garantida |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Chamadas paralelas no modo `multi` |
 | `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | Quando `1`, finaliza a 1ª opção do modo `multi` antes de abrir o paralelismo para aquecer o cache de prefixo do provedor (meça com `npm run bench:cache`) |
@@ -224,7 +225,7 @@ Como cada backend opera:
 
 O backend `llm` espera que `/v1/chat/completions` devolva `logprobs` (`top_logprobs: 20`): modelos OpenAI sem raciocínio, vLLM, llama.cpp e Ollama `>= 0.12.11` (o suporte nessa rota compatível com OpenAI já variou entre versões do Ollama, então confira a sua).
 
-- Modelos de raciocínio (série o, gpt-5) rejeitam `logprobs` e retornam erro da API.
+- Modelos de raciocínio (série o, gpt-5) que rejeitam `logprobs` com HTTP 400 ativam automaticamente o fallback por amostragem (`CHOOSE_LLM_AUTO_SAMPLES`, padrão `5`), devolvem `source: "sampling"` com aviso de passos de `1/N` e ficam lembrados em memória durante o processo para não repetir o erro. Defina `CHOOSE_LLM_AUTO_SAMPLES=0` para desativar.
 - A massa de probabilidade que o modelo coloca fora dos rótulos permitidos conta como perda de cobertura: reduz `confidence` no modo `single` e puxa a pontuação para `0.5` no modo `multi`, acionando `uncertain` sozinha.
 - Se o modelo colocar massa praticamente nula nos rótulos permitidos (por exemplo, um modelo verboso ou com modo thinking ativo), a chamada falha com erro em vez de chutar.
 - No modo `multi`, cada opção dispara uma requisição própria levando o `context` inteiro, então `N` opções custam `N` vezes o contexto. Em listas longas, mantenha o `context` enxuto. Servidores com cache de prefixo (vLLM, llama.cpp) absorvem boa parte desse custo porque o contexto vem no início do prompt.

@@ -455,6 +455,8 @@ for (const v of ["-3", "abc", "2.5", "Infinity"])
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "claude");
+  assert.equal(s.source, "sampling");
+  assert.match(s.note, /1\/3/);
   assert.equal(sampleCalls, 3);
   near(s.confidence, 1);
 }
@@ -512,6 +514,43 @@ await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_
   assert.equal(s.choice, "codex");
   assert.equal(sampleCalls, 7);
   near(s.confidence, 4 / 7);
+}
+
+// HTTP 400 rejecting logprobs triggers automatic sampling fallback and caches the model in memory.
+{
+  let logprobRejectProbes = 0;
+  let logprobRejectSamples = 0;
+  const rejectServer = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const body = JSON.parse(b);
+      if (body.logprobs) {
+        logprobRejectProbes++;
+        res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "Parameter 'logprobs' is not supported for this model." } }));
+        return;
+      }
+      logprobRejectSamples++;
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "B" } }] }));
+    });
+  }).listen(0);
+  await new Promise((r) => rejectServer.once("listening", r));
+  const rejectBase = `http://127.0.0.1:${rejectServer.address().port}`;
+  try {
+    const { raw, call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "rejects-logprobs", CHOOSE_LLM_BASE_URL: rejectBase });
+    const first = await call(SINGLE);
+    assert.equal(first.choice, "claude");
+    assert.equal(first.source, "sampling");
+    assert.match(first.note, /1\/5/);
+    near(first.confidence, 1);
+    assert.equal(logprobRejectProbes, 1);
+    assert.equal(logprobRejectSamples, 5);
+    assert.deepEqual((await raw(SINGLE)).structuredContent.source, "sampling");
+    // Second call on the same process must skip the failing logprobs probe.
+    assert.equal(logprobRejectProbes, 1);
+    assert.equal(logprobRejectSamples, 10);
+    await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "rejects-logprobs", CHOOSE_LLM_AUTO_SAMPLES: "0", CHOOSE_LLM_BASE_URL: rejectBase }, SINGLE, /400/);
+  } finally {
+    rejectServer.close();
+  }
 }
 
 console.log("ok");

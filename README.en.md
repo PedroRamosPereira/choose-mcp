@@ -215,6 +215,7 @@ Backend mechanics:
 | `CHOOSE_LLM_API_KEY` | llm | | Sent as a Bearer token when set |
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
+| `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Samples used by automatic fallback when the API returns HTTP 400 rejecting `logprobs` (`0` disables) |
 | `CHOOSE_LLM_EARLY_STOP` | llm | `0` | When `1`, stops sampling early once the initial replies agree or the leader cannot be overtaken |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
 | `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | When `1`, finishes the first `multi` option before fanning out concurrently to warm the provider's prefix cache (measure with `npm run bench:cache`) |
@@ -224,7 +225,7 @@ Backend mechanics:
 
 The `llm` backend expects `/v1/chat/completions` to return `logprobs` (`top_logprobs: 20`): OpenAI non-reasoning models, vLLM, llama.cpp, and Ollama `>= 0.12.11` (support on Ollama's OpenAI-compatible route has varied by version, so check yours).
 
-- Reasoning models (o-series, gpt-5) reject `logprobs` and return an API error.
+- Reasoning models (o-series, gpt-5) that reject `logprobs` with HTTP 400 automatically trigger the sampling fallback (`CHOOSE_LLM_AUTO_SAMPLES`, default `5`), return `source: "sampling"` with a `1/N` step note, and are cached in process memory to avoid repeating the failing probe. Set `CHOOSE_LLM_AUTO_SAMPLES=0` to disable.
 - Probability mass the model puts outside the allowed labels is treated as coverage loss: it lowers `confidence` in `single` mode and pulls the score toward `0.5` in `multi` mode, raising `uncertain` automatically.
 - If the model puts effectively zero probability mass on the allowed labels (for example, a chatty model or one with thinking enabled), the call fails with an error instead of guessing.
 - In `multi` mode, each option is a separate request carrying the full `context`, so `N` options pay the context cost `N` times. Keep `context` lean on long lists. Servers with prefix caching (vLLM, llama.cpp) absorb much of that cost because `context` comes first in the prompt.
