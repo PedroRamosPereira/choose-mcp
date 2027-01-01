@@ -203,7 +203,7 @@ Backend mechanics:
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Per-request timeout in milliseconds |
+| `CHOOSE_LLM_TIMEOUT_MS` | both | `60000` | Per-request timeout in milliseconds (also applies to Jev, despite the name) |
 
 ### Notes on the `llm` backend
 
@@ -313,6 +313,8 @@ Both the handshake instructions and the skill also tell the agent when not to ca
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Claude Code plugin and marketplace manifests
+├── .github/workflows/
+│   └── testes.yml           # Typecheck and tests on every PR and push to main (Node 22)
 ├── .mcp.json                # MCP server registration used by the plugin
 ├── docs/assets/
 │   └── hero.svg             # ASCII Pure Terminal header and architecture diagram
@@ -337,8 +339,8 @@ choose-mcp/
 - Zod validates inputs before any API call (2 to 255 options, threshold in `0..1`). An invalid `CHOOSE_THRESHOLD` fails fast at startup instead of silently turning off `uncertain`.
 - Logprob mass outside the allowed labels counts toward uncertainty instead of being normalized away, so the output format needs no extra field.
 - The `choose` tool declares an `outputSchema` and returns `structuredContent` alongside JSON text so clients can validate typed responses.
-- Upstream failures return to the agent as `isError: true` so it can recover or report back. The `llm` backend retries HTTP `429` and `5xx` responses twice (`1s`, `2s` backoff) before failing.
-- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, and error paths.
+- Upstream failures return to the agent as `isError: true` so it can recover or report back. Both backends share one `post()` function: a per-request timeout and up to two retries on HTTP `429` and `5xx` (`1s`, `2s` backoff). Other errors and timeouts fail right away.
+- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, timeouts, retries, and error paths.
 
 ## Publishing to npm
 

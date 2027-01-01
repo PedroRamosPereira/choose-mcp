@@ -36,25 +36,23 @@ export function scale(mass: Record<string, number>, temp: number): Record<string
   return Object.fromEntries(pow.map(([k, v]) => [k, v / z]));
 }
 
-async function chat(body: object): Promise<any> {
+// Shared by both backends: JSON POST with a per-call timeout and 2 retries on 429/5xx. "name" labels errors.
+export async function post(name: string, url: string, key: string | undefined, body: object): Promise<any> {
   // Above 2^31-1 Node timers overflow and fire after 1 ms.
   if (!(Number.isInteger(TIMEOUT) && TIMEOUT > 0 && TIMEOUT <= 2147483647))
     throw new Error("CHOOSE_LLM_TIMEOUT_MS must be a whole number of milliseconds from 1 to 2147483647");
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (KEY) headers.Authorization = `Bearer ${KEY}`;
+  if (key) headers.Authorization = `Bearer ${key}`;
   for (let i = 0; ; i++) {
-    const r = await fetch(`${BASE.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ model: MODEL, ...body }),
-      signal: AbortSignal.timeout(TIMEOUT),
-    });
+    const r = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT) });
     if (r.ok) return r.json();
     // ponytail: 2 fixed retries on 429/5xx, no Retry-After parsing.
-    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`LLM ${r.status}: ${await r.text()}`);
+    if (i >= 2 || (r.status !== 429 && r.status < 500)) throw new Error(`${name} ${r.status}: ${await r.text()}`);
     await new Promise((ok) => setTimeout(ok, 1000 * 2 ** i));
   }
 }
+
+const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body });
 
 async function ask(prompt: string, labels: string[]): Promise<Record<string, number>> {
   const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }];

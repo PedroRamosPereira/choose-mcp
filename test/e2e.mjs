@@ -30,7 +30,16 @@ function fakeChat(body) {
   return [200, { choices: [{ message: { role: "assistant", content: token }, logprobs: { content: [{ token, logprob, top_logprobs: top }] } }] }];
 }
 
-function fakeJev({ questions }) {
+// Failure models shared by both APIs: "flaky" answers 503 and 429, then works; "busy" is always 429; "slow" never answers.
+const hits = {};
+function trouble({ model }) {
+  hits[model] = (hits[model] ?? 0) + 1;
+  if (model.endsWith("flaky") && hits[model] <= 2) return [hits[model] === 1 ? 503 : 429, { error: "try later" }];
+  if (model.endsWith("busy")) return [429, { error: "rate limited" }];
+}
+
+function fakeJev({ model, questions }) {
+  if (model === "jev-denied") return [401, { error: "bad key" }];
   const answers = {};
   for (const [k, q] of Object.entries(questions)) {
     if (q.type === "choice") answers[k] = { type: "choice", choice: "codex", confidence: 0.45, probabilities: { codex: 0.55, claude: 0.45 } };
@@ -42,7 +51,8 @@ function fakeJev({ questions }) {
 const api = http.createServer((req, res) => {
   let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
     const body = JSON.parse(b);
-    const [status, json] = req.url.endsWith("/chat/completions") ? fakeChat(body) : fakeJev(body);
+    if (body.model.endsWith("slow")) return;
+    const [status, json] = trouble(body) ?? (req.url.endsWith("/chat/completions") ? fakeChat(body) : fakeJev(body));
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
   });
 }).listen(0);
@@ -126,6 +136,23 @@ await fails({ CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /TYP
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /CHOOSE_LLM_MODEL/);
 await fails({ CHOOSE_BACKEND: "typesafe", TYPESAFE_API_KEY: "   ", TYPESAFE_BASE_URL: BASE }, SINGLE, /TYPESAFE_API_KEY/);
 assert.equal((await (await connect({ TYPESAFE_API_KEY: "   ", CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
+
+// Both backends share the same policy: per-call timeout, and 2 retries on 429/5xx only.
+{
+  const jev = (model, env = {}) => ({ TYPESAFE_API_KEY: "x", TYPESAFE_BASE_URL: BASE, JEV_MODEL: model, ...env });
+  const chat = (model) => ({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: model, ...LLM });
+  await Promise.all([
+    connect(jev("jev-flaky")).then(async ({ call }) => assert.equal((await call(SINGLE)).choice, "codex")),
+    connect(chat("llm-flaky")).then(async ({ call }) => assert.equal((await call(SINGLE)).choice, "codex")),
+    fails(jev("jev-busy"), SINGLE, /TypeSafe 429/),
+    fails(chat("llm-busy"), SINGLE, /LLM 429/),
+    fails(jev("jev-denied"), SINGLE, /TypeSafe 401/),
+    fails(jev("jev-slow", { CHOOSE_LLM_TIMEOUT_MS: "200" }), SINGLE, /timeout/i),
+    fails(jev("jev-latest", { CHOOSE_LLM_TIMEOUT_MS: "60s" }), SINGLE, /CHOOSE_LLM_TIMEOUT_MS/),
+  ]);
+  for (const [model, n] of Object.entries({ "jev-flaky": 3, "llm-flaky": 3, "jev-busy": 3, "llm-busy": 3, "jev-denied": 1 }))
+    assert.equal(hits[model], n, model);
+}
 
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
