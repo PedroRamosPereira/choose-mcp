@@ -52,6 +52,7 @@ export async function choose(a: {
         backend: BACKEND,
         model: BACKEND === "typesafe" ? MODEL : (process.env.CHOOSE_LLM_MODEL?.trim() ?? ""),
         temperature: BACKEND === "llm" ? (process.env.CHOOSE_LLM_TEMPERATURE?.trim() || "1") : "",
+        permutations: BACKEND === "llm" ? (process.env.CHOOSE_LLM_PERMUTATIONS?.trim() || "1") : "",
         mode: a.mode,
         threshold: a.threshold,
         context: a.context,
@@ -68,12 +69,13 @@ export async function choose(a: {
     const { answers } = await engine()(a.context, {
       q: { type: "choice", instructions: a.question, criteria: a.options },
     });
-    const { choice, confidence, probabilities, source, samples } = answers.q as {
+    const { choice, confidence, probabilities, source, samples, orderDisagreement } = answers.q as {
       choice: string;
       confidence: number;
       probabilities: Record<string, number>;
       source?: "logprobs" | "sampling";
       samples?: number;
+      orderDisagreement?: boolean;
     };
     const runnerUp = Object.keys(probabilities)
       .filter((k) => k !== choice)
@@ -87,7 +89,7 @@ export async function choose(a: {
       confidence,
       ...(runnerUp !== undefined ? { runnerUp, margin } : {}),
       probabilities,
-      uncertain: confidence < a.threshold,
+      uncertain: confidence < a.threshold || Boolean(orderDisagreement),
       ...samplingMeta,
     };
   } else {

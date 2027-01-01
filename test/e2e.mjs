@@ -203,6 +203,57 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   near((await call(MULTI)).probabilities.b, 0.55);
 }
 
+// Option permutations: unit check, pure position bias forces uncertain=true, consistent winner stays certain.
+{
+  const { optionPermutations } = await import("../dist/llm.js");
+  assert.deepEqual(optionPermutations(["a", "b", "c"], 3), [["a", "b", "c"], ["b", "c", "a"], ["c", "a", "b"]]);
+  assert.deepEqual(optionPermutations(["a", "b"], 5), [["a", "b"], ["b", "a"]]);
+
+  const permServer = http.createServer((req, res) => {
+    let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+      const body = JSON.parse(b);
+      if (body.model === "pos-bias") {
+        const top = lp([["A", 0.75], ["B", 0.25]]);
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "A" }, logprobs: { content: [{ token: "A", logprob: top[0].logprob, top_logprobs: top }] } }] }));
+        return;
+      }
+      if (body.model === "stable-claude") {
+        const claudeIsA = body.messages.at(-1).content.includes("A) claude:");
+        const top = claudeIsA ? lp([["A", 0.85], ["B", 0.15]]) : lp([["B", 0.7], ["A", 0.3]]);
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { role: "assistant", content: top[0].token }, logprobs: { content: [{ token: top[0].token, logprob: top[0].logprob, top_logprobs: top }] } }] }));
+        return;
+      }
+      const [status, json] = fakeChat(body);
+      res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
+    });
+  }).listen(0);
+  await new Promise((r) => permServer.once("listening", r));
+  const permBase = `http://127.0.0.1:${permServer.address().port}`;
+  try {
+    {
+      const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "pos-bias", CHOOSE_LLM_PERMUTATIONS: "2", CHOOSE_LLM_BASE_URL: permBase });
+      const s = await call({ ...SINGLE, threshold: 0.4 });
+      near(s.probabilities.codex, 0.5);
+      near(s.probabilities.claude, 0.5);
+      assert.equal(s.uncertain, true);
+    }
+    {
+      const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "stable-claude", CHOOSE_LLM_PERMUTATIONS: "2", CHOOSE_LLM_BASE_URL: permBase });
+      const s = await call(SINGLE);
+      assert.equal(s.choice, "claude");
+      near(s.confidence, 0.775);
+      assert.equal(s.uncertain, false);
+    }
+    {
+      const r = await (await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_PERMUTATIONS: "0", CHOOSE_LLM_BASE_URL: permBase })).raw(SINGLE);
+      assert.ok(r.isError);
+      assert.match(r.content[0].text, /CHOOSE_LLM_PERMUTATIONS/);
+    }
+  } finally {
+    permServer.close();
+  }
+}
+
 // Conformal prediction sets & isotonic calibration (PAVA) unit + script check.
 {
   const [

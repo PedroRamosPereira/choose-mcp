@@ -10,6 +10,7 @@ const TEMP = Number(process.env.CHOOSE_LLM_TEMPERATURE?.trim() || 1);
 const SAMPLES = Number(process.env.CHOOSE_LLM_SAMPLES ?? 0);
 const AUTO_SAMPLES = Number(process.env.CHOOSE_LLM_AUTO_SAMPLES?.trim() || 5);
 const EARLY_STOP = /^(1|true|yes)$/i.test(process.env.CHOOSE_LLM_EARLY_STOP?.trim() ?? "");
+const PERMUTATIONS = Number(process.env.CHOOSE_LLM_PERMUTATIONS?.trim() || 1);
 const CONCURRENCY = Number(process.env.CHOOSE_LLM_CONCURRENCY?.trim() || 4);
 const PREFIX_WARMUP = /^(1|true|yes)$/i.test(process.env.CHOOSE_LLM_PREFIX_WARMUP?.trim() ?? "");
 const TIMEOUT = Number(process.env.CHOOSE_LLM_TIMEOUT_MS?.trim() || 60000);
@@ -106,7 +107,7 @@ export async function post(name: string, url: string, key: string | undefined, b
 
 const chat = (body: object) => post("LLM", `${BASE.replace(/\/+$/, "")}/chat/completions`, KEY, { model: MODEL, ...body }, withSlot);
 
-type AskResult = { mass: Record<string, number>; source: "logprobs" | "sampling"; samples?: number };
+type AskResult = { mass: Record<string, number>; source: "logprobs" | "sampling"; samples?: number; orderDisagreement?: boolean };
 
 async function sampleLabels(messages: { role: string; content: string }[], labels: string[], n: number): Promise<AskResult> {
   // Sampling fallback: each answer weighs 1/N, so labelMass turns counts into frequencies.
@@ -169,17 +170,55 @@ export function extractCachedTokens(usage: any): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+// Deterministic distinct option orderings: cyclic rotations first, then reversed rotations if more are requested.
+export function optionPermutations(names: string[], count: number): string[][] {
+  if (count <= 1 || names.length <= 1) return [[...names]];
+  const out: string[][] = [];
+  const seen = new Set<string>();
+  const add = (order: string[]) => {
+    const key = order.join("\0");
+    if (!seen.has(key) && out.length < count) {
+      seen.add(key);
+      out.push(order);
+    }
+  };
+  for (let shift = 0; shift < names.length && out.length < count; shift++) {
+    add([...names.slice(shift), ...names.slice(0, shift)]);
+  }
+  const rev = [...names].reverse();
+  for (let shift = 0; shift < rev.length && out.length < count; shift++) {
+    add([...rev.slice(shift), ...rev.slice(0, shift)]);
+  }
+  return out;
+}
+
+async function askChoiceOrder(ctx: string, instructions: string, criteria: Record<string, string>, order: string[]): Promise<AskResult> {
+  const labels = order.map((_, i) => LETTERS[i]);
+  const list = order.map((n, i) => `${labels[i]}) ${n}: ${criteria[n]}`).join("\n");
+  const prompt = `Context:\n${ctx}\n\nQuestion: ${instructions}\n\nOptions:\n${list}\n\nAnswer with the letter (A-${labels[labels.length - 1]}) of the best option.`;
+  const res = await ask(prompt, labels);
+  return { ...res, mass: Object.fromEntries(order.map((n, i) => [n, res.mass[labels[i]]])) };
+}
+
 async function askQuestion(ctx: string, q: Question): Promise<AskResult> {
   if (q.type === "noul") return ask(`Context:\n${ctx}\n\n${q.instructions}\nAnswer Yes or No.`, ["Yes", "No"]);
+  if (!Number.isInteger(PERMUTATIONS) || PERMUTATIONS < 1) throw new Error("CHOOSE_LLM_PERMUTATIONS must be an integer >= 1");
   const criteria = q.criteria ?? {};
   const names = Object.keys(criteria);
   if (names.length > LETTERS.length)
     throw new Error(`mode "single" supports up to ${LETTERS.length} options with the llm backend (got ${names.length}). Use mode "multi" or CHOOSE_BACKEND=typesafe.`);
-  const labels = names.map((_, i) => LETTERS[i]);
-  const list = names.map((n, i) => `${labels[i]}) ${n}: ${criteria[n]}`).join("\n");
-  const prompt = `Context:\n${ctx}\n\nQuestion: ${q.instructions}\n\nOptions:\n${list}\n\nAnswer with the letter (A-${labels[labels.length - 1]}) of the best option.`;
-  const res = await ask(prompt, labels);
-  return { ...res, mass: Object.fromEntries(names.map((n, i) => [n, res.mass[labels[i]]])) };
+  const orders = optionPermutations(names, PERMUTATIONS);
+  if (orders.length === 1) return askChoiceOrder(ctx, q.instructions, criteria, orders[0]);
+  const runs = await pool(orders, CONCURRENCY, (order) => askChoiceOrder(ctx, q.instructions, criteria, order));
+  const winners = new Set(runs.map((r) => names.reduce((a, b) => (r.mass[b] > r.mass[a] ? b : a))));
+  const avg = Object.fromEntries(names.map((n) => [n, runs.reduce((s, r) => s + r.mass[n], 0) / runs.length]));
+  const sampled = runs.find((r) => r.source === "sampling");
+  return {
+    mass: avg,
+    source: sampled ? "sampling" : "logprobs",
+    ...(sampled?.samples !== undefined ? { samples: sampled.samples } : {}),
+    orderDisagreement: winners.size > 1,
+  };
 }
 
 // Raw (uncalibrated) mass per option name, or per "Yes"/"No" for noul.
@@ -188,7 +227,7 @@ export async function massFor(ctx: string, q: Question): Promise<Record<string, 
 }
 
 function toAnswer(q: Question, res: AskResult) {
-  const { mass, source, samples } = res;
+  const { mass, source, samples, orderDisagreement } = res;
   const coverage = Math.min(1, Object.values(mass).reduce((s, v) => s + v, 0));
   if (coverage < 1e-6) throw new Error("The LLM answered outside the allowed labels. Use an instruct model or disable thinking.");
   const meta = source === "sampling" ? { source, samples } : {};
@@ -197,7 +236,7 @@ function toAnswer(q: Question, res: AskResult) {
   if (q.type === "noul") return { noul: coverage * scale(mass, 1).Yes + (1 - coverage) * 0.5, ...meta };
   const p = scale(mass, TEMP);
   const choice = Object.keys(p).reduce((a, b) => (p[b] > p[a] ? b : a));
-  return { choice, confidence: p[choice] * coverage, probabilities: p, ...meta };
+  return { choice, confidence: p[choice] * coverage, probabilities: p, ...meta, ...(orderDisagreement ? { orderDisagreement: true } : {}) };
 }
 
 // ponytail: tiny worker pool, no queue library.
@@ -220,6 +259,7 @@ export async function llm(state: unknown, questions: Record<string, Question>): 
   if (!Number.isFinite(TEMP) || !(TEMP > 0)) throw new Error("CHOOSE_LLM_TEMPERATURE must be a finite number > 0");
   if (!Number.isInteger(CONCURRENCY) || CONCURRENCY < 1) throw new Error("CHOOSE_LLM_CONCURRENCY must be a positive whole number");
   if (!Number.isInteger(SAMPLES) || SAMPLES < 0) throw new Error("CHOOSE_LLM_SAMPLES must be a whole number >= 0");
+  if (!Number.isInteger(PERMUTATIONS) || PERMUTATIONS < 1) throw new Error("CHOOSE_LLM_PERMUTATIONS must be an integer >= 1");
   const ctx = typeof state === "string" ? state : JSON.stringify(state, null, 2);
   const items = Object.entries(questions);
   const runOne = async ([k, q]: [string, Question]) => [k, toAnswer(q, await askQuestion(ctx, q))] as const;

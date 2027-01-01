@@ -217,6 +217,7 @@ Backend mechanics:
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
 | `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Samples used by automatic fallback when the API returns HTTP 400 rejecting `logprobs` (`0` disables) |
 | `CHOOSE_LLM_EARLY_STOP` | llm | `0` | When `1`, stops sampling early once the initial replies agree or the leader cannot be overtaken |
+| `CHOOSE_LLM_PERMUTATIONS` | llm | `1` | Number of option order permutations in `single` mode (averages probabilities; sets `uncertain: true` if the winner changes across orders; costs N× calls) |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
 | `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | When `1`, finishes the first `multi` option before fanning out concurrently to warm the provider's prefix cache (measure with `npm run bench:cache`) |
 | `CHOOSE_LLM_TIMEOUT_MS` | both | `60000` | Per-request timeout in milliseconds (also applies to Jev, despite the name) |

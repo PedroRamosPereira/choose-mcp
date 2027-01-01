@@ -217,6 +217,7 @@ Como cada backend opera:
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | Quando `> 0`, estima probabilidades amostrando `N` respostas se a API não devolver logprobs |
 | `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Amostras usadas no fallback automático quando a API retorna HTTP 400 recusando `logprobs` (`0` desliga) |
 | `CHOOSE_LLM_EARLY_STOP` | llm | `0` | Quando `1`, interrompe a amostragem cedo se as primeiras respostas concordarem ou a maioria já estiver garantida |
+| `CHOOSE_LLM_PERMUTATIONS` | llm | `1` | Número de permutações de ordem das opções no modo `single` (tira a média; marca `uncertain: true` se a vencedora mudar entre ordens; custo N× chamadas) |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Chamadas paralelas no modo `multi` |
 | `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | Quando `1`, finaliza a 1ª opção do modo `multi` antes de abrir o paralelismo para aquecer o cache de prefixo do provedor (meça com `npm run bench:cache`) |
 | `CHOOSE_LLM_TIMEOUT_MS` | ambos | `60000` | Timeout por chamada em milissegundos (vale também para o Jev, apesar do nome) |
