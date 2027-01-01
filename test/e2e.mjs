@@ -14,6 +14,9 @@ near(m.A, 0.5); near(m.B, 0.3); // variants merged, "The" left out
 near(scale(m, 1).A, 0.625); // renormalized among valid labels
 assert.ok(scale(m, 2).A < 0.625 && scale(m, 2).A > 0.5); // T > 1 flattens
 assert.ok(scale(m, 0.5).A > 0.625); // T < 1 sharpens
+near(scale({ A: 0.7, B: 0.3 }, 1e-320).A, 1);
+near(scale({ A: 0.7, B: 0.3 }, 1e-320).B, 0);
+near(scale({ A: 0.5, B: 0.5 }, 1e-320).A, 0.5);
 
 const lp = (pairs) => pairs.map(([token, p]) => ({ token, logprob: Math.log(p), bytes: [] }));
 
@@ -30,7 +33,16 @@ function fakeChat(body) {
   return [200, { choices: [{ message: { role: "assistant", content: token }, logprobs: { content: [{ token, logprob, top_logprobs: top }] } }] }];
 }
 
-function fakeJev({ questions }) {
+// Failure models shared by both APIs: "flaky" answers 503 and 429, then works; "busy" is always 429; "slow" never answers.
+const hits = {};
+function trouble({ model }) {
+  hits[model] = (hits[model] ?? 0) + 1;
+  if (model.endsWith("flaky") && hits[model] <= 2) return [hits[model] === 1 ? 503 : 429, { error: "try later" }];
+  if (model.endsWith("busy")) return [429, { error: "rate limited" }];
+}
+
+function fakeJev({ model, questions }) {
+  if (model === "jev-denied") return [401, { error: "bad key" }];
   const answers = {};
   for (const [k, q] of Object.entries(questions)) {
     if (q.type === "choice") answers[k] = { type: "choice", choice: "codex", confidence: 0.45, probabilities: { codex: 0.55, claude: 0.45 } };
@@ -42,7 +54,8 @@ function fakeJev({ questions }) {
 const api = http.createServer((req, res) => {
   let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
     const body = JSON.parse(b);
-    const [status, json] = req.url.endsWith("/chat/completions") ? fakeChat(body) : fakeJev(body);
+    if (body.model.endsWith("slow")) return;
+    const [status, json] = trouble(body) ?? (req.url.endsWith("/chat/completions") ? fakeChat(body) : fakeJev(body));
     res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(json));
   });
 }).listen(0);
@@ -73,7 +86,8 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   assert.equal(tool.annotations?.readOnlyHint, true);
   assert.match(tool.description, /^Route, delegate/);
   const single = await call(SINGLE);
-  assert.deepEqual([single.choice, single.uncertain], ["codex", true]);
+  assert.deepEqual([single.choice, single.runnerUp, single.uncertain], ["codex", "claude", true]);
+  near(single.margin, 0.1);
   assert.deepEqual((await raw(SINGLE)).structuredContent, single);
   const multi = await call(MULTI);
   assert.deepEqual(multi.approved, ["a", "b"]);
@@ -86,7 +100,9 @@ const LLM = { CHOOSE_LLM_BASE_URL: BASE };
   const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM });
   const s = await call(SINGLE);
   assert.equal(s.choice, "codex");
+  assert.equal(s.runnerUp, "claude");
   near(s.probabilities.codex, 0.625);
+  near(s.margin, 0.25); // 0.625 - 0.375
   near(s.confidence, 0.5); // 0.625 * coverage 0.8
   assert.equal(s.uncertain, true);
   const mu = await call(MULTI);
@@ -115,12 +131,36 @@ async function fails(env, args, re) {
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", ...LLM }, SINGLE, /logprobs/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "chatty", ...LLM }, SINGLE, /outside the allowed labels/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fail", ...LLM }, SINGLE, /401/);
+// A timeout that is not a positive whole number is named in the error.
+for (const v of ["60s", "0", "3000000000"])
+  await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_TIMEOUT_MS: v, ...LLM }, SINGLE, /CHOOSE_LLM_TIMEOUT_MS/);
 await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
   { ...SINGLE, options: Object.fromEntries(Array.from({ length: 27 }, (_, i) => [`o${i}`, "x"])) }, /up to 26/);
 await fails({}, SINGLE, /CHOOSE_LLM_MODEL/);
 await fails({ CHOOSE_BACKEND: "foo" }, SINGLE, /CHOOSE_BACKEND/);
+await fails({ CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /TYPESAFE_API_KEY/);
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "   ", CHOOSE_LLM_BASE_URL: BASE }, SINGLE, /CHOOSE_LLM_MODEL/);
+await fails({ CHOOSE_BACKEND: "typesafe", TYPESAFE_API_KEY: "   ", TYPESAFE_BASE_URL: BASE }, SINGLE, /TYPESAFE_API_KEY/);
+assert.equal((await (await connect({ TYPESAFE_API_KEY: "   ", CHOOSE_LLM_MODEL: "fake", ...LLM })).call(SINGLE)).choice, "codex");
 for (const v of ["0", "-2", "1.5", "abc", "Infinity"])
   await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_CONCURRENCY: v, ...LLM }, SINGLE, /CHOOSE_LLM_CONCURRENCY/);
+
+// Both backends share the same policy: per-call timeout, and 2 retries on 429/5xx only.
+{
+  const jev = (model, env = {}) => ({ TYPESAFE_API_KEY: "x", TYPESAFE_BASE_URL: BASE, JEV_MODEL: model, ...env });
+  const chat = (model) => ({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: model, ...LLM });
+  await Promise.all([
+    connect(jev("jev-flaky")).then(async ({ call }) => assert.equal((await call(SINGLE)).choice, "codex")),
+    connect(chat("llm-flaky")).then(async ({ call }) => assert.equal((await call(SINGLE)).choice, "codex")),
+    fails(jev("jev-busy"), SINGLE, /TypeSafe 429/),
+    fails(chat("llm-busy"), SINGLE, /LLM 429/),
+    fails(jev("jev-denied"), SINGLE, /TypeSafe 401/),
+    fails(jev("jev-slow", { CHOOSE_LLM_TIMEOUT_MS: "200" }), SINGLE, /timeout/i),
+    fails(jev("jev-latest", { CHOOSE_LLM_TIMEOUT_MS: "60s" }), SINGLE, /CHOOSE_LLM_TIMEOUT_MS/),
+  ]);
+  for (const [model, n] of Object.entries({ "jev-flaky": 3, "llm-flaky": 3, "jev-busy": 3, "llm-busy": 3, "jev-denied": 1 }))
+    assert.equal(hits[model], n, model);
+}
 
 // No logprobs but sampling enabled: 3 samples all answer "B" -> claude.
 {
@@ -129,6 +169,9 @@ for (const v of ["0", "-2", "1.5", "abc", "Infinity"])
   assert.equal(s.choice, "claude");
   near(s.confidence, 1);
 }
+
+// A fractional sample count would cap confidence below 1, so it is refused.
+await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "2.5", ...LLM }, SINGLE, /CHOOSE_LLM_SAMPLES must be a whole number/);
 
 console.log("ok");
 for (const c of clients) await c.close();
