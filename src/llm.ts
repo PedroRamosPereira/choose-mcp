@@ -19,7 +19,7 @@ const SYSTEM = "You are a classifier. Reply with exactly one of the allowed labe
 // Remember models/endpoints that rejected logprobs with HTTP 400 so later calls skip the failing probe.
 const noLogprobsModels = new Set<string>();
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(name: string, readonly status: number, readonly body: string) {
     super(`${name} ${status}: ${body}`);
   }

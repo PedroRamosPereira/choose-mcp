@@ -35,6 +35,22 @@ claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- npx -y choose-m
 claude mcp add choose -e TYPESAFE_API_KEY=sua-chave -- npx -y choose-mcp
 ```
 
+### Testar a instalação (`doctor`)
+
+Antes de usar no agente, rode o comando `doctor` com as mesmas variáveis de ambiente para conferir se está tudo pronto:
+
+```bash
+# Backend llm (exemplo: Ollama local)
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npx -y choose-mcp doctor
+
+# Backend typesafe (Jev)
+TYPESAFE_API_KEY=sua-chave npx -y choose-mcp doctor
+```
+
+O comando mostra o motor ativo, faz uma decisão real de exemplo (pode ter custo pequeno em APIs pagas) e explica em palavras simples o resultado ou o próximo passo em caso de falha (sem configuração, servidor fora do ar, chave recusada ou modelo sem probabilidades). Se o modelo recusar `logprobs` e acionar o fallback automático por amostragem, o `doctor` avisa quantas amostras foram usadas. Nenhuma chave de API é exibida na tela.
+
+Rodando a partir do código-fonte, use `npm run doctor`.
+
 ### Plugin do Claude Code (servidor + skill)
 
 ```text
@@ -345,6 +361,7 @@ choose-mcp/
 ├── skills/choose/
 │   └── SKILL.md             # Skill: quando e como chamar choose
 ├── src/
+│   ├── doctor.ts            # Comando CLI `doctor`: valida configuração, testa uma decisão e explica falhas
 │   ├── index.ts             # Servidor MCP, instruções, schemas Zod, seleção de backend e cliente Jev
 │   └── llm.ts               # Backend compatível com OpenAI: logprobs, temperature scaling e fallback por amostragem
 ├── scripts/

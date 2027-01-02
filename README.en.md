@@ -35,6 +35,22 @@ claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- npx -y choose-m
 claude mcp add choose -e TYPESAFE_API_KEY=your-key -- npx -y choose-mcp
 ```
 
+### Verify your setup (`doctor`)
+
+Before wiring the server into your agent, run `doctor` with the same environment variables to check that everything is ready:
+
+```bash
+# llm backend (example: local Ollama)
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npx -y choose-mcp doctor
+
+# typesafe backend (Jev)
+TYPESAFE_API_KEY=your-key npx -y choose-mcp doctor
+```
+
+The command prints the active backend, runs a small real sample decision (which may incur a tiny cost on paid APIs), and reports in plain language whether everything works or what to fix (missing configuration, unreachable server, rejected API key, or a model without probabilities). If the model rejects `logprobs` and triggers automatic sampling fallback, `doctor` reports it along with the sample count. API keys are never printed.
+
+When running from source, you can also use `npm run doctor`.
+
 ### Claude Code plugin (server + skill)
 
 ```text
@@ -345,6 +361,7 @@ choose-mcp/
 ├── skills/choose/
 │   └── SKILL.md             # Skill: when and how to call choose
 ├── src/
+│   ├── doctor.ts            # CLI `doctor` command: validates config, runs a sample decision, explains failures
 │   ├── index.ts             # MCP server, instructions, Zod schemas, backend selection, Jev client
 │   └── llm.ts               # OpenAI-compatible backend: logprobs, temperature scaling, sampling fallback
 ├── scripts/

@@ -31,6 +31,7 @@
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
     "test": "npm run build && node test/e2e.mjs",
+    "doctor": "npm run build && node dist/index.js doctor",
     "calibrate": "npm run build && node scripts/calibrate.mjs",
     "bench:cache": "npm run build && node scripts/bench-multi-cache.mjs"
   },
