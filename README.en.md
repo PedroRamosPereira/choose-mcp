@@ -206,7 +206,7 @@ Backend mechanics:
 | `CHOOSE_CACHE_DIR` | both | | Directory for on-disk cache of identical decisions (disabled when empty) |
 | `CHOOSE_CACHE_TTL_MS` | both | `3600000` | Lifetime in milliseconds of each disk cache entry |
 | `CHOOSE_ASK_USER` | both | `0` | When `1`, asks the user via MCP elicitation when `uncertain: true` in `single` mode (if the client declares support) |
-| `CHOOSE_ASK_USER_TIMEOUT_MS` | both | `30000` | Timeout in milliseconds for elicitation before falling back to `uncertain: true` |
+| `CHOOSE_ASK_USER_TIMEOUT_MS` | both | `30000` | Timeout in milliseconds for an elicitation round on `2025-11-25` clients (prevents hanging) |
 | `CHOOSE_LOG_PATH` | both | | Local JSONL file path to log decisions and enable the `choose_feedback` tool (disabled when empty; accepted directly by `npm run calibrate`) |
 | `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Jev model version |
@@ -358,7 +358,7 @@ choose-mcp/
 
 ## Technical decisions
 
-- Runtime dependencies stay at two packages (`@modelcontextprotocol/sdk` and `zod`), using Node's native `fetch` and `AbortSignal.timeout`.
+- Runtime dependencies stay at two packages (`@modelcontextprotocol/server` v2 and `zod`), with native support for MCP revision `2026-07-28` (`server/discover`, `ttlMs`, and `cacheScope`) while keeping compatibility with `2025-11-25` clients, using Node's native `fetch` and `AbortSignal.timeout`.
 - Backends share one function signature selected by a single `if`, with no wrapper interface. `src/llm.ts` lives in its own module because `src/index.ts` connects the stdio server on import, which would prevent unit testing `labelMass` and `scale`.
 - Zod validates inputs before any API call (2 to 255 options, threshold in `0..1`). An invalid `CHOOSE_THRESHOLD` fails fast at startup instead of silently turning off `uncertain`.
 - Logprob mass outside the allowed labels counts toward uncertainty instead of being normalized away, so the output format needs no extra field.

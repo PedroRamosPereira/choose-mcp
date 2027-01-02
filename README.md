@@ -206,7 +206,7 @@ Como cada backend opera:
 | `CHOOSE_CACHE_DIR` | ambos | | Diretório para cache em disco de decisões idênticas (desligado quando vazio) |
 | `CHOOSE_CACHE_TTL_MS` | ambos | `3600000` | Validade em milissegundos de cada entrada do cache em disco |
 | `CHOOSE_ASK_USER` | ambos | `0` | Quando `1`, pede decisão ao usuário via MCP elicitation quando `uncertain: true` no modo `single` (se o cliente declarar suporte) |
-| `CHOOSE_ASK_USER_TIMEOUT_MS` | ambos | `30000` | Timeout em milissegundos da elicitation antes de voltar para `uncertain: true` |
+| `CHOOSE_ASK_USER_TIMEOUT_MS` | ambos | `30000` | Timeout em milissegundos da rodada de elicitation em clientes `2025-11-25` (evita travamento) |
 | `CHOOSE_LOG_PATH` | ambos | | Caminho de arquivo JSONL local para registrar decisões e habilitar a ferramenta `choose_feedback` (desligado quando vazio; aceito direto em `npm run calibrate`) |
 | `TYPESAFE_API_KEY` | typesafe | | Chave da API TypeSafe (obrigatória no `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Versão do modelo Jev |
@@ -358,7 +358,7 @@ choose-mcp/
 
 ## Decisões técnicas
 
-- As dependências de runtime ficam em dois pacotes (`@modelcontextprotocol/sdk` e `zod`), usando `fetch` e `AbortSignal.timeout` nativos do Node.
+- As dependências de runtime ficam em dois pacotes (`@modelcontextprotocol/server` v2 e `zod`), com suporte nativo à revisão MCP `2026-07-28` (`server/discover`, `ttlMs` e `cacheScope`) mantendo compatibilidade com clientes da revisão `2025-11-25`, usando `fetch` e `AbortSignal.timeout` nativos do Node.
 - Os backends seguem a mesma assinatura de função, escolhida por um único `if`, sem camada de abstração extra. `src/llm.ts` fica em arquivo separado porque `src/index.ts` conecta o servidor stdio ao ser importado, o que impediria testar `labelMass` e `scale` isoladamente.
 - O Zod valida a entrada antes de qualquer chamada externa (2 a 255 opções e limiar entre `0` e `1`). Um `CHOOSE_THRESHOLD` inválido derruba o processo na partida em vez de desativar `uncertain` em silêncio.
 - A massa de logprob fora dos rótulos permitidos entra como sinal de incerteza em vez de ser descartada na renormalização, então a saída dispensa campos extras.

@@ -1,6 +1,13 @@
 #!/usr/bin/env node
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  McpServer,
+  inputRequired,
+  inputResponse,
+  type ClientCapabilities,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
@@ -144,151 +151,204 @@ Do NOT call it when there is only one reasonable option, the user already decide
 
 Put every fact the decision needs in "context" (JSON with named fields), write distinct option descriptions and add a "none" option when nothing may fit. If the result has uncertain=true, follow your configured rule; with no rule, show the options and probabilities to the user and wait.`;
 
-const server = new McpServer({ name: "choose", version }, { instructions: INSTRUCTIONS });
+type PendingElicitation = { base: Record<string, unknown>; expiresAt: number };
+const pendingElicitations = new Map<string, PendingElicitation>();
+const PENDING_ELICITATION_TTL_MS = Math.max(ASK_USER_TIMEOUT_MS * 2, 60_000);
 
-function supportsFormElicitation(): boolean {
-  const elicitation = server.server.getClientCapabilities()?.elicitation;
+function prunePendingElicitations(now = Date.now()) {
+  for (const [id, entry] of pendingElicitations) {
+    if (entry.expiresAt <= now) pendingElicitations.delete(id);
+  }
+  while (pendingElicitations.size >= 100) {
+    const oldest = pendingElicitations.keys().next().value;
+    if (oldest === undefined) break;
+    pendingElicitations.delete(oldest);
+  }
+}
+
+function supportsFormElicitation(server: McpServer, ctx: ServerContext): boolean {
+  const envelope = ctx.mcpReq.envelope as Record<string, unknown> | undefined;
+  const caps = (envelope?.[CLIENT_CAPABILITIES_META_KEY] as ClientCapabilities | undefined)
+    ?? server.server.getClientCapabilities();
+  const elicitation = caps?.elicitation;
   return Boolean(elicitation && (elicitation.form !== undefined || elicitation.url === undefined));
 }
 
-async function maybeAskUser(
+function buildElicitationPrompt(
   args: { question: string; options: Record<string, string>; mode: "single" | "multi" },
   result: Record<string, unknown>,
 ) {
-  if (!ASK_USER || args.mode !== "single" || result.uncertain !== true || !supportsFormElicitation()) return result;
+  if (!ASK_USER || args.mode !== "single" || result.uncertain !== true) return undefined;
   const probabilities = result.probabilities as Record<string, number> | undefined;
-  if (!probabilities) return result;
+  if (!probabilities) return undefined;
   const top = Object.keys(probabilities)
     .sort((x, y) => probabilities[y] - probabilities[x])
     .slice(0, 3);
-  if (top.length < 2) return result;
+  if (top.length < 2) return undefined;
   const summary = top.map((n) => `- ${n} (${Math.round(probabilities[n] * 100)}%): ${args.options[n] ?? ""}`).join("\n");
-  try {
-    const res = await server.server.elicitInput(
-      {
-        mode: "form",
-        message: `${args.question}\n\nUncertain decision. Choose one of the top options:\n${summary}`,
-        requestedSchema: {
-          type: "object",
-          properties: {
-            choice: {
-              type: "string",
-              title: "Choice",
-              enum: top,
-              enumNames: top.map((n) => `${n} (${Math.round(probabilities[n] * 100)}%)`),
-              default: top[0],
-            },
-          },
-          required: ["choice"],
+  return inputRequired.elicit({
+    mode: "form",
+    message: `${args.question}\n\nUncertain decision. Choose one of the top options:\n${summary}`,
+    requestedSchema: {
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          title: "Choice",
+          enum: top,
+          enumNames: top.map((n) => `${n} (${Math.round(probabilities[n] * 100)}%)`),
+          default: top[0],
         },
       },
-      { timeout: ASK_USER_TIMEOUT_MS },
-    );
-    const picked = typeof res.content?.choice === "string" ? res.content.choice : undefined;
-    if (res.action === "accept" && picked && Object.hasOwn(args.options, picked)) {
-      return { ...result, choice: picked, uncertain: false, elicited: true };
-    }
-  } catch {
-    // Timeout or client rejection: fall back to returning uncertain=true instead of failing or hanging.
-  }
-  return result;
+      required: ["choice"],
+    },
+  });
 }
 
-server.registerTool(
-  "choose",
-  {
-    title: "Choose between options",
-    description: DESCRIPTION,
-    annotations: { readOnlyHint: true, openWorldHint: true },
-    inputSchema: {
-      context: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
-      question: z.string().min(1),
-      options: z.record(z.string(), z.string()).refine((o) => Object.keys(o).length >= 2 && Object.keys(o).length <= 255, "2 to 255 options"),
-      mode: z.enum(["single", "multi"]).default("single"),
-      threshold: z.number().min(0).max(1).optional(),
-    },
-    outputSchema: {
-      choice: z.string().optional(),
-      confidence: z.number().optional(),
-      runnerUp: z.string().optional(),
-      margin: z.number().optional(),
-      approved: z.array(z.string()).optional(),
-      doubtful: z.array(z.string()).optional(),
-      probabilities: z.record(z.string(), z.number()),
-      uncertain: z.boolean(),
-      elicited: z.boolean().optional(),
-      source: z.enum(["logprobs", "sampling"]).optional(),
-      note: z.string().optional(),
-      decisionId: z.string().optional(),
-    },
-  },
-  async (args) => {
-    try {
-      const base = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
-      const asked = await maybeAskUser(args, base);
-      let r: Record<string, unknown> = asked;
-      if (LOG_PATH) {
-        const decisionId = randomUUID();
-        lastDecisionId = decisionId;
-        recordDecision(LOG_PATH, {
-          id: decisionId,
-          mode: args.mode,
-          context: args.context,
-          question: args.question,
-          options: args.options,
-          ...(asked as {
-            choice?: string;
-            confidence?: number;
-            approved?: string[];
-            doubtful?: string[];
-            probabilities: Record<string, number>;
-            uncertain: boolean;
-          }),
-        });
-        r = { ...asked, decisionId };
-      }
-      return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
-    } catch (e) {
-      return { isError: true, content: [{ type: "text", text: String(e) }] };
-    }
-  },
-);
+function finalizeChoose(
+  args: { context: unknown; question: string; options: Record<string, string>; mode: "single" | "multi" },
+  asked: Record<string, unknown>,
+) {
+  let r: Record<string, unknown> = asked;
+  if (LOG_PATH) {
+    const decisionId = randomUUID();
+    lastDecisionId = decisionId;
+    recordDecision(LOG_PATH, {
+      id: decisionId,
+      mode: args.mode,
+      context: args.context,
+      question: args.question,
+      options: args.options,
+      ...(asked as {
+        choice?: string;
+        confidence?: number;
+        approved?: string[];
+        doubtful?: string[];
+        probabilities: Record<string, number>;
+        uncertain: boolean;
+      }),
+    });
+    r = { ...asked, decisionId };
+  }
+  return { structuredContent: r, content: [{ type: "text" as const, text: JSON.stringify(r) }] };
+}
 
-if (LOG_PATH) {
-  server.registerTool(
-    "choose_feedback",
+function createServer() {
+  const server = new McpServer(
+    { name: "choose", version },
     {
-      title: "Record feedback on a decision",
-      description: "Record whether a previous local choose decision was right (stored only in CHOOSE_LOG_PATH for local calibration).",
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      instructions: INSTRUCTIONS,
+      cacheHints: {
+        "server/discover": { ttlMs: 300_000, cacheScope: "public" },
+        "tools/list": { ttlMs: 300_000, cacheScope: "public" },
+      },
+      ...(ASK_USER ? { inputRequired: { roundTimeoutMs: ASK_USER_TIMEOUT_MS } } : {}),
+    },
+  );
+
+  server.registerTool(
+    "choose",
+    {
+      title: "Choose between options",
+      description: DESCRIPTION,
+      annotations: { readOnlyHint: true, openWorldHint: true },
       inputSchema: {
-        decisionId: z.string().min(1).optional(),
-        correct: z.boolean(),
-        answer: z.string().min(1).optional(),
-        note: z.string().optional(),
+        context: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
+        question: z.string().min(1),
+        options: z.record(z.string(), z.string()).refine((o) => Object.keys(o).length >= 2 && Object.keys(o).length <= 255, "2 to 255 options"),
+        mode: z.enum(["single", "multi"]).default("single"),
+        threshold: z.number().min(0).max(1).optional(),
       },
       outputSchema: {
-        recorded: z.boolean(),
-        decisionId: z.string(),
+        choice: z.string().optional(),
+        confidence: z.number().optional(),
+        runnerUp: z.string().optional(),
+        margin: z.number().optional(),
+        approved: z.array(z.string()).optional(),
+        doubtful: z.array(z.string()).optional(),
+        probabilities: z.record(z.string(), z.number()),
+        uncertain: z.boolean(),
+        elicited: z.boolean().optional(),
+        source: z.enum(["logprobs", "sampling"]).optional(),
+        note: z.string().optional(),
+        decisionId: z.string().optional(),
       },
     },
-    async (args) => {
+    async (args, ctx) => {
       try {
-        const id = args.decisionId ?? lastDecisionId ?? findLastDecisionId(LOG_PATH);
-        if (!id) throw new Error("No decisionId provided and no prior decision found in CHOOSE_LOG_PATH.");
-        recordFeedback(LOG_PATH, {
-          id,
-          correct: args.correct,
-          ...(args.answer ? { answer: args.answer } : {}),
-          ...(args.note ? { note: args.note } : {}),
-        });
-        const r = { recorded: true, decisionId: id };
-        return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+        if (ctx.mcpReq.inputResponses !== undefined) {
+          const stateId = ctx.mcpReq.requestState();
+          const pending = typeof stateId === "string" ? pendingElicitations.get(stateId) : undefined;
+          if (typeof stateId === "string") pendingElicitations.delete(stateId);
+          const base = pending?.base ?? (await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD }));
+          const resp = inputResponse(ctx.mcpReq.inputResponses, "choice");
+          const picked = resp.kind === "elicit" && resp.action === "accept" && typeof resp.content?.choice === "string"
+            ? resp.content.choice
+            : undefined;
+          const asked = picked && Object.hasOwn(args.options, picked)
+            ? { ...base, choice: picked, uncertain: false, elicited: true }
+            : base;
+          return finalizeChoose(args, asked);
+        }
+
+        const base = await choose({ ...args, threshold: args.threshold ?? DEFAULT_THRESHOLD });
+        if (supportsFormElicitation(server, ctx)) {
+          const elicitReq = buildElicitationPrompt(args, base);
+          if (elicitReq) {
+            prunePendingElicitations();
+            const stateId = randomUUID();
+            pendingElicitations.set(stateId, { base, expiresAt: Date.now() + PENDING_ELICITATION_TTL_MS });
+            return inputRequired({
+              inputRequests: { choice: elicitReq },
+              requestState: stateId,
+            });
+          }
+        }
+        return finalizeChoose(args, base);
       } catch (e) {
         return { isError: true, content: [{ type: "text", text: String(e) }] };
       }
     },
   );
+
+  if (LOG_PATH) {
+    server.registerTool(
+      "choose_feedback",
+      {
+        title: "Record feedback on a decision",
+        description: "Record whether a previous local choose decision was right (stored only in CHOOSE_LOG_PATH for local calibration).",
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        inputSchema: {
+          decisionId: z.string().min(1).optional(),
+          correct: z.boolean(),
+          answer: z.string().min(1).optional(),
+          note: z.string().optional(),
+        },
+        outputSchema: {
+          recorded: z.boolean(),
+          decisionId: z.string(),
+        },
+      },
+      async (args) => {
+        try {
+          const id = args.decisionId ?? lastDecisionId ?? findLastDecisionId(LOG_PATH);
+          if (!id) throw new Error("No decisionId provided and no prior decision found in CHOOSE_LOG_PATH.");
+          recordFeedback(LOG_PATH, {
+            id,
+            correct: args.correct,
+            ...(args.answer ? { answer: args.answer } : {}),
+            ...(args.note ? { note: args.note } : {}),
+          });
+          const r = { recorded: true, decisionId: id };
+          return { structuredContent: r, content: [{ type: "text", text: JSON.stringify(r) }] };
+        } catch (e) {
+          return { isError: true, content: [{ type: "text", text: String(e) }] };
+        }
+      },
+    );
+  }
+
+  return server;
 }
 
-await server.connect(new StdioServerTransport());
+serveStdio(createServer);

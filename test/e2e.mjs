@@ -2,8 +2,8 @@
 import http from "node:http";
 import fs from "node:fs";
 import assert from "node:assert";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { labelMass, scale, shouldStopEarly } from "../dist/llm.js";
 
 // Unit: label mass, temperature scaling and early stopping.
@@ -468,9 +468,9 @@ assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(S
   }
 }
 
-// Opt-in elicitation on uncertain=true: client without capability keeps uncertain=true.
+// Opt-in elicitation on uncertain=true across both MCP 2025-11-25 (legacy shim) and 2026-07-28 (input_required).
 {
-  const { ElicitRequestSchema } = await import("@modelcontextprotocol/sdk/types.js");
+  const [{ default: os }, { default: path }] = await Promise.all([import("node:os"), import("node:path")]);
   {
     const { call } = await connect({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM });
     const s = await call(SINGLE);
@@ -479,51 +479,86 @@ assert.equal((await (await connect({ CHOOSE_LLM_MODEL: "fake", ...LLM })).call(S
     assert.equal(s.elicited, undefined);
   }
 
-  async function connectElicit(env, handler) {
-    const c = new Client({ name: "test-elicit", version: "0" }, { capabilities: { elicitation: {} } });
-    c.setRequestHandler(ElicitRequestSchema, handler);
+  async function connectElicit(env, handler, { mode, capabilities = { elicitation: {} } } = {}) {
+    const opts = {
+      capabilities,
+      ...(mode ? { versionNegotiation: { mode } } : {}),
+    };
+    const c = new Client({ name: "test-elicit", version: "0" }, opts);
+    c.setRequestHandler("elicitation/create", handler);
     await c.connect(new StdioClientTransport({ command: "node", args: ["dist/index.js"], env: { ...clean, ...env } }));
     clients.push(c);
     const raw = (a) => c.callTool({ name: "choose", arguments: a });
-    return { raw, call: async (a) => JSON.parse((await raw(a)).content[0].text) };
+    return { client: c, raw, call: async (a) => JSON.parse((await raw(a)).content[0].text) };
   }
 
-  // Elicitation accepted: user picks runner-up -> choice updated, uncertain=false, elicited=true.
-  {
+  // Test accepted + declined on both 2025-11-25 (legacy shim, bare elicitation: {}) and 2026-07-28 (input_required, elicitation: { form: {} }).
+  for (const [label, mode, capabilities] of [
+    ["2025-11-25", "legacy", { elicitation: {} }],
+    ["2026-07-28", { pin: "2026-07-28" }, { elicitation: { form: {} } }],
+  ]) {
     let seenEnum = null;
+    const beforeHits = hits.fake ?? 0;
     const { raw, call } = await connectElicit(
       { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
       async (req) => {
         seenEnum = req.params.requestedSchema.properties.choice.enum;
         return { action: "accept", content: { choice: "claude" } };
       },
+      { mode, capabilities },
     );
     const s = await call(SINGLE);
     assert.deepEqual(seenEnum, ["codex", "claude"]);
     assert.equal(s.choice, "claude");
     assert.equal(s.uncertain, false);
     assert.equal(s.elicited, true);
+    assert.equal((hits.fake ?? 0) - beforeHits, 1, `expected single LLM call across input_required rounds on ${label}`);
     assert.deepEqual((await raw(SINGLE)).structuredContent.elicited, true);
-  }
 
-  // Elicitation declined or timed out: safely falls back to uncertain=true.
-  {
-    const { call } = await connectElicit(
+    const declined = await connectElicit(
       { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", ...LLM },
       async () => ({ action: "decline" }),
+      { mode, capabilities },
     );
-    const s = await call(SINGLE);
-    assert.equal(s.choice, "codex");
-    assert.equal(s.uncertain, true);
+    const d = await declined.call(SINGLE);
+    assert.equal(d.choice, "codex");
+    assert.equal(d.uncertain, true);
+    assert.equal(d.elicited, undefined);
   }
+
+  // On 2025-11-25, CHOOSE_ASK_USER_TIMEOUT_MS prevents hanging when the client never answers elicitation.
   {
-    const { call } = await connectElicit(
+    const { raw } = await connectElicit(
       { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", CHOOSE_ASK_USER_TIMEOUT_MS: "100", ...LLM },
       async () => new Promise(() => {}),
+      { mode: "legacy", capabilities: { elicitation: {} } },
     );
-    const s = await call(SINGLE);
-    assert.equal(s.choice, "codex");
-    assert.equal(s.uncertain, true);
+    const r = await raw(SINGLE);
+    assert.equal(r.isError, true);
+    assert.match(r.content[0].text, /timed out|timeout/i);
+  }
+
+  // Elicitation + CHOOSE_LOG_PATH logs the final elicited decision once with a decisionId.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-elicit-log-"));
+    const logFile = path.join(dir, "decisions.jsonl");
+    try {
+      const { call } = await connectElicit(
+        { CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", CHOOSE_ASK_USER: "1", CHOOSE_LOG_PATH: logFile, ...LLM },
+        async () => ({ action: "accept", content: { choice: "claude" } }),
+        { mode: { pin: "2026-07-28" }, capabilities: { elicitation: { form: {} } } },
+      );
+      const s = await call(SINGLE);
+      assert.equal(s.choice, "claude");
+      assert.equal(s.elicited, true);
+      assert.ok(s.decisionId);
+      const logged = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.equal(logged.length, 1);
+      assert.equal(logged[0].id, s.decisionId);
+      assert.equal(logged[0].choice, "claude");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -672,6 +707,48 @@ await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_
   } finally {
     rejectServer.close();
   }
+}
+
+// MCP 2026-07-28 client: server/discover, fixed tools/list order with cacheHints and outputSchema.
+{
+  const modern = new Client({ name: "test-2026", version: "0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await modern.connect(new StdioClientTransport({
+    command: "node",
+    args: ["dist/index.js"],
+    env: { ...clean, CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
+  }));
+  clients.push(modern);
+
+  const disc = modern.getDiscoverResult();
+  assert.ok(disc?.supportedVersions.includes("2026-07-28"));
+  assert.equal(disc.resultType, "complete");
+  assert.equal(modern.getServerVersion()?.name, "choose");
+  assert.equal(modern.getServerVersion()?.version, JSON.parse(fs.readFileSync("package.json")).version);
+  assert.match(disc.instructions ?? "", /without the user asking/);
+  assert.equal(disc.ttlMs, 300_000);
+  assert.equal(disc.cacheScope, "public");
+
+  const list1 = await modern.listTools();
+  const list2 = await modern.listTools();
+  assert.deepEqual(list1.tools.map((t) => t.name), ["choose"]);
+  assert.deepEqual(list2.tools.map((t) => t.name), list1.tools.map((t) => t.name));
+  assert.equal(list1.ttlMs, 300_000);
+  assert.equal(list1.cacheScope, "public");
+  assert.ok(list1.tools[0].outputSchema);
+
+  const res = await modern.callTool({ name: "choose", arguments: SINGLE });
+  assert.equal(res.isError, undefined);
+  assert.equal(res.structuredContent?.choice, "codex");
+
+  // Auto negotiation also selects 2026-07-28.
+  const autoClient = new Client({ name: "test-auto", version: "0" }, { versionNegotiation: { mode: "auto" } });
+  await autoClient.connect(new StdioClientTransport({
+    command: "node",
+    args: ["dist/index.js"],
+    env: { ...clean, CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "fake", ...LLM },
+  }));
+  clients.push(autoClient);
+  assert.ok(autoClient.getDiscoverResult()?.supportedVersions.includes("2026-07-28"));
 }
 
 console.log("ok");
