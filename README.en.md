@@ -54,6 +54,15 @@ npm run build
 claude mcp add choose -e CHOOSE_LLM_MODEL=qwen2.5:7b-instruct -- node "$PWD/dist/index.js"
 ```
 
+### Publishing to the official MCP Registry
+
+Official Registry metadata lives in `server.json` and the `mcpName` field in `package.json`. After publishing a new version to npm (with `server.json` updated to the same version), publish to the Registry with `mcp-publisher`:
+
+```bash
+mcp-publisher login github
+mcp-publisher publish
+```
+
 ## Why use it
 
 Agents constantly pick between fixed options: which subagent gets a task, how much reasoning effort a ticket needs, which draft is better, or which files matter for a bug. When an LLM decides inline inside its own reply, you get an answer with no probability distribution and no explicit signal that the call was close.
@@ -194,6 +203,11 @@ Backend mechanics:
 | --- | --- | --- | --- |
 | `CHOOSE_BACKEND` | both | auto | `typesafe` or `llm` |
 | `CHOOSE_THRESHOLD` | both | `0.6` | Minimum confidence before setting `uncertain: true`, between `0` and `1` |
+| `CHOOSE_CACHE_DIR` | both | | Directory for on-disk cache of identical decisions (disabled when empty) |
+| `CHOOSE_CACHE_TTL_MS` | both | `3600000` | Lifetime in milliseconds of each disk cache entry |
+| `CHOOSE_ASK_USER` | both | `0` | When `1`, asks the user via MCP elicitation when `uncertain: true` in `single` mode (if the client declares support) |
+| `CHOOSE_ASK_USER_TIMEOUT_MS` | both | `30000` | Timeout in milliseconds for an elicitation round on `2025-11-25` clients (prevents hanging) |
+| `CHOOSE_LOG_PATH` | both | | Local JSONL file path to log decisions and enable the `choose_feedback` tool (disabled when empty; accepted directly by `npm run calibrate`) |
 | `TYPESAFE_API_KEY` | typesafe | | TypeSafe API key (required for `typesafe`) |
 | `JEV_MODEL` | typesafe | `jev-latest` | Jev model version |
 | `TYPESAFE_BASE_URL` | typesafe | `https://api.typesafe.ai` | Base URL for the TypeSafe API |
@@ -202,14 +216,18 @@ Backend mechanics:
 | `CHOOSE_LLM_API_KEY` | llm | | Sent as a Bearer token when set |
 | `CHOOSE_LLM_TEMPERATURE` | llm | `1` | Post-hoc temperature scaling for `single` calibration (not the sampling temperature) |
 | `CHOOSE_LLM_SAMPLES` | llm | `0` | When `> 0`, estimates probabilities by sampling `N` replies if the API returns no logprobs |
+| `CHOOSE_LLM_AUTO_SAMPLES` | llm | `5` | Samples used by automatic fallback when the API returns HTTP 400 rejecting `logprobs` (`0` disables) |
+| `CHOOSE_LLM_EARLY_STOP` | llm | `0` | When `1`, stops sampling early once the initial replies agree or the leader cannot be overtaken |
+| `CHOOSE_LLM_PERMUTATIONS` | llm | `1` | Number of option order permutations in `single` mode (averages probabilities; sets `uncertain: true` if the winner changes across orders; costs N× calls) |
 | `CHOOSE_LLM_CONCURRENCY` | llm | `4` | Concurrent requests in `multi` mode |
-| `CHOOSE_LLM_TIMEOUT_MS` | llm | `60000` | Per-request timeout in milliseconds |
+| `CHOOSE_LLM_PREFIX_WARMUP` | llm | `0` | When `1`, finishes the first `multi` option before fanning out concurrently to warm the provider's prefix cache (measure with `npm run bench:cache`) |
+| `CHOOSE_LLM_TIMEOUT_MS` | both | `60000` | Per-request timeout in milliseconds (also applies to Jev, despite the name) |
 
 ### Notes on the `llm` backend
 
 The `llm` backend expects `/v1/chat/completions` to return `logprobs` (`top_logprobs: 20`): OpenAI non-reasoning models, vLLM, llama.cpp, and Ollama `>= 0.12.11` (support on Ollama's OpenAI-compatible route has varied by version, so check yours).
 
-- Reasoning models (o-series, gpt-5) reject `logprobs` and return an API error.
+- Reasoning models (o-series, gpt-5) that reject `logprobs` with HTTP 400 automatically trigger the sampling fallback (`CHOOSE_LLM_AUTO_SAMPLES`, default `5`), return `source: "sampling"` with a `1/N` step note, and are cached in process memory to avoid repeating the failing probe. Set `CHOOSE_LLM_AUTO_SAMPLES=0` to disable.
 - Probability mass the model puts outside the allowed labels is treated as coverage loss: it lowers `confidence` in `single` mode and pulls the score toward `0.5` in `multi` mode, raising `uncertain` automatically.
 - If the model puts effectively zero probability mass on the allowed labels (for example, a chatty model or one with thinking enabled), the call fails with an error instead of guessing.
 - In `multi` mode, each option is a separate request carrying the full `context`, so `N` options pay the context cost `N` times. Keep `context` lean on long lists. Servers with prefix caching (vLLM, llama.cpp) absorb much of that cost because `context` comes first in the prompt.
@@ -231,10 +249,16 @@ Run the calibration script:
 CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- calib.jsonl
 ```
 
-The script queries each example once, searches `T` between `0.25` and `5.0` by negative log-likelihood, and prints accuracy, 5-bin ECE before and after scaling, the suggested `CHOOSE_LLM_TEMPERATURE`, and a table mapping `CHOOSE_THRESHOLD` (`0.5` to `0.9`) to the share of automatic decisions and their accuracy. Pick the lowest threshold that meets the accuracy you want.
+To guard against calibration regressions (also wired into the manual `.github/workflows/calibration-guard.yml` workflow with `scripts/calib.golden.jsonl` and `scripts/calib.baseline.json`):
+
+```bash
+CHOOSE_LLM_MODEL=qwen2.5:7b-instruct npm run calibrate -- scripts/calib.golden.jsonl --baseline scripts/calib.baseline.json --report calibration-report.md
+```
+
+The script queries each example once, searches `T` between `0.25` and `5.0` by negative log-likelihood, and prints accuracy, 5-bin ECE before and after scaling, the suggested `CHOOSE_LLM_TEMPERATURE`, an ECE comparison with isotonic calibration (cross-validated PAVA), a conformal prediction sets table (`uncertain` when the plausible set size is not 1), and a table mapping `CHOOSE_THRESHOLD` (`0.5` to `0.9`) to the share of automatic decisions and their accuracy. Pick the lowest threshold that meets the accuracy you want (or the conformal cutoff `1 - q` for your chosen `alpha`).
 
 - The fitted `T` applies only to that model and prompt shape. Recalibrate if either changes.
-- Calibration applies to `single` mode only. `multi` Yes/No scores are never scaled by `CHOOSE_LLM_TEMPERATURE`.
+- Tuning `CHOOSE_LLM_TEMPERATURE` applies to `single` mode only. To measure `CHOOSE_THRESHOLD` in `multi` mode, pass a JSONL with `"approved": [...]` (see [`scripts/calib.multi.example.jsonl`](scripts/calib.multi.example.jsonl)): the script auto-detects the format (or use `--mode multi`) and prints precision, recall, F1, binary ECE, and the accuracy-by-threshold table.
 - If `T` lands at the edge of the search range (`0.25` or `4.95+`), the script warns you: you likely need more examples, or the model is a poor fit for the task.
 
 ## Client setup
@@ -313,6 +337,8 @@ Both the handshake instructions and the skill also tell the agent when not to ca
 ```text
 choose-mcp/
 ├── .claude-plugin/          # Claude Code plugin and marketplace manifests
+├── .github/workflows/
+│   └── testes.yml           # Typecheck and tests on every PR and push to main (Node 22)
 ├── .mcp.json                # MCP server registration used by the plugin
 ├── docs/assets/
 │   └── hero.svg             # ASCII Pure Terminal header and architecture diagram
@@ -332,13 +358,21 @@ choose-mcp/
 
 ## Technical decisions
 
-- Runtime dependencies stay at two packages (`@modelcontextprotocol/sdk` and `zod`), using Node's native `fetch` and `AbortSignal.timeout`.
+- Runtime dependencies stay at two packages (`@modelcontextprotocol/server` v2 and `zod`), with native support for MCP revision `2026-07-28` (`server/discover`, `ttlMs`, and `cacheScope`) while keeping compatibility with `2025-11-25` clients, using Node's native `fetch` and `AbortSignal.timeout`.
 - Backends share one function signature selected by a single `if`, with no wrapper interface. `src/llm.ts` lives in its own module because `src/index.ts` connects the stdio server on import, which would prevent unit testing `labelMass` and `scale`.
 - Zod validates inputs before any API call (2 to 255 options, threshold in `0..1`). An invalid `CHOOSE_THRESHOLD` fails fast at startup instead of silently turning off `uncertain`.
 - Logprob mass outside the allowed labels counts toward uncertainty instead of being normalized away, so the output format needs no extra field.
 - The `choose` tool declares an `outputSchema` and returns `structuredContent` alongside JSON text so clients can validate typed responses.
-- Upstream failures return to the agent as `isError: true` so it can recover or report back. The `llm` backend retries HTTP `429` and `5xx` responses twice (`1s`, `2s` backoff) before failing.
-- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, and error paths.
+- Upstream failures return to the agent as `isError: true` so it can recover or report back. Both backends share one `post()` function: a per-request timeout and up to two retries on HTTP `429` and `5xx` (`1s`, `2s` backoff). Other errors and timeouts fail right away.
+- `npm test` runs offline at zero cost: `test/e2e.mjs` starts a local HTTP server mimicking both TypeSafe and OpenAI-compatible endpoints, connects a real MCP client over stdio, and verifies both modes, both backends, temperature scaling, sampling fallback, timeouts, retries, and error paths.
+
+## Publishing to npm
+
+The [`publicar.yml`](.github/workflows/publicar.yml) workflow publishes to npm when a `v*` tag is created. It stops before publishing if the tag does not match the `package.json` version, if the commit is not on `main`, or if the tests fail.
+
+1. The first time, register the repository on npmjs.com, under the package's **Settings > Trusted publishing**: GitHub Actions, user `PedroRamosPereira`, repository `choose-mcp`, workflow `publicar.yml`, with `npm publish` allowed. The registration expires if the first publish does not happen within 2 days.
+2. Bump the version in `package.json`, `package-lock.json` and `.claude-plugin/plugin.json` and merge it into `main`.
+3. Create a GitHub release with the version tag, such as `v1.0.2`.
 
 ## License
 
