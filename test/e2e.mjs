@@ -751,6 +751,188 @@ await fails({ CHOOSE_BACKEND: "llm", CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_
   assert.ok(autoClient.getDiscoverResult()?.supportedVersions.includes("2026-07-28"));
 }
 
+// CLI `doctor` command: backend detection, live sample, failure explanations, auto-sampling notice, and secret redaction.
+{
+  const [
+    { default: os },
+    { default: path },
+    { execFile },
+    { inspectConfig, redactSecrets, sanitizeUrl },
+  ] = await Promise.all([
+    import("node:os"),
+    import("node:path"),
+    import("node:child_process"),
+    import("../dist/doctor.js"),
+  ]);
+
+  assert.equal(sanitizeUrl("https://user:topsecret@example.com/v1/"), "https://example.com/v1");
+  assert.equal(redactSecrets("Bearer abc123 and api_key=my-secret-val", ["my-secret-val"]), "Bearer [REDACTED] and api_key=[REDACTED]");
+  assert.equal(redactSecrets("Invalid api_key provided", []), "Invalid api_key provided");
+  assert.equal(inspectConfig({ CHOOSE_BACKEND: "nope" }).ok, false);
+  assert.equal(inspectConfig({ CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: "localhost:11434/v1" }).ok, false);
+
+  function runDoctorCli(env) {
+    return new Promise((resolve) => {
+      execFile("node", ["dist/index.js", "doctor"], { env: { ...clean, ...env }, encoding: "utf8" }, (err, stdout, stderr) => {
+        resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout, stderr });
+      });
+    });
+  }
+
+  // 1. No backend configured: fails cleanly with next steps and no MCP stdio stderr noise.
+  {
+    const r = await runDoctorCli({});
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /Backend:\s+none \(not configured\)/);
+    assert.match(r.stdout, /Status:\s+FAIL/);
+    assert.match(r.stdout, /CHOOSE_LLM_MODEL/);
+    assert.match(r.stdout, /TYPESAFE_API_KEY/);
+    assert.equal(r.stderr.trim(), "");
+  }
+
+  // 2. Invalid config (CHOOSE_THRESHOLD) fails cleanly without uncaught stack trace.
+  {
+    const r = await runDoctorCli({ CHOOSE_LLM_MODEL: "fake", CHOOSE_THRESHOLD: "2", ...LLM });
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /Status:\s+FAIL.*CHOOSE_THRESHOLD/);
+    assert.equal(r.stderr.trim(), "");
+  }
+
+  // 3. LLM backend healthy with native logprobs; API key is never printed; bypasses disk log.
+  {
+    const secret = "sk-live-secret-llm-987654321";
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "choose-doctor-"));
+    const logFile = path.join(dir, "decisions.jsonl");
+    try {
+      const r = await runDoctorCli({
+        CHOOSE_LLM_MODEL: "fake",
+        CHOOSE_LLM_API_KEY: secret,
+        CHOOSE_LOG_PATH: logFile,
+        ...LLM,
+      });
+      assert.equal(r.code, 0);
+      assert.match(r.stdout, /Backend:\s+llm \(OpenAI-compatible, auto-detected via CHOOSE_LLM_MODEL\)/);
+      assert.match(r.stdout, /API key:\s+set \(hidden\)/);
+      assert.match(r.stdout, /Probs:\s+logprobs/);
+      assert.match(r.stdout, /Status:\s+OK — ready to use\./);
+      assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret));
+      assert.equal(fs.existsSync(logFile), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 4. TypeSafe (Jev) backend healthy; API key is never printed.
+  {
+    const secret = "ts_live_secret_jev_123456789";
+    const r = await runDoctorCli({ TYPESAFE_API_KEY: secret, TYPESAFE_BASE_URL: BASE });
+    assert.equal(r.code, 0);
+    assert.match(r.stdout, /Backend:\s+typesafe \(Jev, auto-detected via TYPESAFE_API_KEY\)/);
+    assert.match(r.stdout, /API key:\s+set \(hidden\)/);
+    assert.match(r.stdout, /Probs:\s+native \(Jev\)/);
+    assert.match(r.stdout, /Status:\s+OK — ready to use\./);
+    assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret));
+  }
+
+  // 5. Server unreachable (closed local port).
+  {
+    const closed = http.createServer();
+    await new Promise((ok) => closed.listen(0, "127.0.0.1", ok));
+    const deadPort = closed.address().port;
+    await new Promise((ok) => closed.close(ok));
+    const r = await runDoctorCli({ CHOOSE_LLM_MODEL: "fake", CHOOSE_LLM_BASE_URL: `http://127.0.0.1:${deadPort}/v1` });
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /Status:\s+FAIL — Could not reach the server/);
+    assert.match(r.stdout, /Next:.*CHOOSE_LLM_BASE_URL/);
+  }
+
+  // 6. Timeout.
+  {
+    const r = await runDoctorCli({ CHOOSE_LLM_MODEL: "llm-slow", CHOOSE_LLM_TIMEOUT_MS: "150", ...LLM });
+    assert.equal(r.code, 1);
+    assert.match(r.stdout, /Status:\s+FAIL — Server timed out/);
+    assert.match(r.stdout, /CHOOSE_LLM_TIMEOUT_MS/);
+  }
+
+  // 7. Rejected API key (401) for both LLM (even if server echoes key) and TypeSafe.
+  {
+    const secret = "my-ultra-secret-bearer-token-999";
+    const echo401 = http.createServer((req, res) => {
+      res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({
+        error: { message: `Invalid Authorization header: ${req.headers.authorization}` },
+      }));
+    }).listen(0);
+    await new Promise((ok) => echo401.once("listening", ok));
+    const echoBase = `http://127.0.0.1:${echo401.address().port}`;
+    try {
+      const r = await runDoctorCli({ CHOOSE_LLM_MODEL: "any", CHOOSE_LLM_API_KEY: secret, CHOOSE_LLM_BASE_URL: echoBase });
+      assert.equal(r.code, 1);
+      assert.match(r.stdout, /Status:\s+FAIL — API key rejected \(HTTP 401\)/);
+      assert.match(r.stdout, /CHOOSE_LLM_API_KEY/);
+      assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret), "secret leaked in 401 doctor output");
+    } finally {
+      echo401.close();
+    }
+
+    const tsSecret = "ts-denied-secret-777";
+    const tsDenied = await runDoctorCli({ TYPESAFE_API_KEY: tsSecret, TYPESAFE_BASE_URL: BASE, JEV_MODEL: "jev-denied" });
+    assert.equal(tsDenied.code, 1);
+    assert.match(tsDenied.stdout, /Status:\s+FAIL — API key rejected \(HTTP 401\)/);
+    assert.match(tsDenied.stdout, /TYPESAFE_API_KEY/);
+    assert.ok(!tsDenied.stdout.includes(tsSecret) && !tsDenied.stderr.includes(tsSecret));
+  }
+
+  // 8. Model without logprobs (HTTP 200 logprobs: null) fails cleanly; succeeds with explicit CHOOSE_LLM_SAMPLES.
+  {
+    const noLp = await runDoctorCli({ CHOOSE_LLM_MODEL: "nologprobs", ...LLM });
+    assert.equal(noLp.code, 1);
+    assert.match(noLp.stdout, /did not return token probabilities \(logprobs\)/);
+    assert.match(noLp.stdout, /CHOOSE_LLM_SAMPLES=5/);
+
+    const explicitSample = await runDoctorCli({ CHOOSE_LLM_MODEL: "nologprobs", CHOOSE_LLM_SAMPLES: "3", ...LLM });
+    assert.equal(explicitSample.code, 0);
+    assert.match(explicitSample.stdout, /Probs:\s+sampling \(CHOOSE_LLM_SAMPLES=3, N=3; steps of 1\/3\)/);
+    assert.match(explicitSample.stdout, /Status:\s+OK \(using sampling\)/);
+  }
+
+  // 9. Model rejecting logprobs (HTTP 400): reports automatic sampling fallback (PR #19), or fails when CHOOSE_LLM_AUTO_SAMPLES=0.
+  {
+    const reject400 = http.createServer((req, res) => {
+      let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
+        const body = JSON.parse(b);
+        if (body.logprobs) {
+          res.writeHead(400, { "Content-Type": "application/json" }).end(JSON.stringify({ error: { message: "Parameter 'logprobs' is not supported for this model." } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "A" } }] }));
+      });
+    }).listen(0);
+    await new Promise((ok) => reject400.once("listening", ok));
+    const rejectBase = `http://127.0.0.1:${reject400.address().port}`;
+    try {
+      const auto = await runDoctorCli({ CHOOSE_LLM_MODEL: "o3-fake", CHOOSE_LLM_BASE_URL: rejectBase });
+      assert.equal(auto.code, 0);
+      assert.match(auto.stdout, /Probs:\s+sampling \(automatic fallback, N=5; steps of 1\/5\)/);
+      assert.match(auto.stdout, /Status:\s+OK \(with automatic sampling fallback\)/);
+      assert.match(auto.stdout, /automatically fell back to sampling \(N=5\)/);
+
+      const disabled = await runDoctorCli({ CHOOSE_LLM_MODEL: "o3-fake", CHOOSE_LLM_AUTO_SAMPLES: "0", CHOOSE_LLM_BASE_URL: rejectBase });
+      assert.equal(disabled.code, 1);
+      assert.match(disabled.stdout, /rejected logprobs \(HTTP 400\) and automatic sampling fallback is disabled/);
+      assert.match(disabled.stdout, /CHOOSE_LLM_AUTO_SAMPLES/);
+    } finally {
+      reject400.close();
+    }
+  }
+
+  // 10. Chatty model answering outside allowed labels.
+  {
+    const chatty = await runDoctorCli({ CHOOSE_LLM_MODEL: "chatty", ...LLM });
+    assert.equal(chatty.code, 1);
+    assert.match(chatty.stdout, /answered outside the allowed option labels/);
+  }
+}
+
 console.log("ok");
 for (const c of clients) await c.close();
 api.close();

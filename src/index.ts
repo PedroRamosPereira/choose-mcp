@@ -12,31 +12,35 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { z } from "zod";
 import { cacheKey, readCache, writeCache } from "./cache.js";
+import { DOCTOR_SAMPLE, runDoctor, type DoctorBackend, type SampleDecisionResult } from "./doctor.js";
 import { llm, post, type Question } from "./llm.js";
 import { findLastDecisionId, recordDecision, recordFeedback } from "./log.js";
 
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
+const IS_DOCTOR = process.argv[2] === "doctor";
 const API = process.env.TYPESAFE_BASE_URL?.trim() || "https://api.typesafe.ai";
 const MODEL = process.env.JEV_MODEL?.trim() || "jev-latest";
 const DEFAULT_THRESHOLD = Number(process.env.CHOOSE_THRESHOLD?.trim() || 0.6);
-if (!(DEFAULT_THRESHOLD >= 0 && DEFAULT_THRESHOLD <= 1)) throw new Error("CHOOSE_THRESHOLD must be a number between 0 and 1");
 const CACHE_DIR = process.env.CHOOSE_CACHE_DIR?.trim() || "";
 const CACHE_TTL_MS = Number(process.env.CHOOSE_CACHE_TTL_MS?.trim() || 3600000);
-if (CACHE_DIR && (!Number.isFinite(CACHE_TTL_MS) || !(CACHE_TTL_MS > 0)))
-  throw new Error("CHOOSE_CACHE_TTL_MS must be a finite number > 0");
 const ASK_USER = /^(1|true|yes)$/i.test(process.env.CHOOSE_ASK_USER?.trim() ?? "");
 const ASK_USER_TIMEOUT_MS = Number(process.env.CHOOSE_ASK_USER_TIMEOUT_MS?.trim() || 30000);
-if (ASK_USER && (!Number.isFinite(ASK_USER_TIMEOUT_MS) || !(ASK_USER_TIMEOUT_MS > 0)))
-  throw new Error("CHOOSE_ASK_USER_TIMEOUT_MS must be a finite number > 0");
 const LOG_PATH = process.env.CHOOSE_LOG_PATH?.trim() || "";
 let lastDecisionId: string | undefined;
 // Auto-detect: an existing TypeSafe key keeps Jev (backward compatible); otherwise an LLM model selects "llm".
 const hasTypesafeKey = Boolean(process.env.TYPESAFE_API_KEY?.trim());
 const hasLlmModel = Boolean(process.env.CHOOSE_LLM_MODEL?.trim());
 const BACKEND = process.env.CHOOSE_BACKEND?.trim() || (hasTypesafeKey || !hasLlmModel ? "typesafe" : "llm");
-// Tool calls still fail with a clear error; this makes a broken install visible in the client's MCP logs right away.
-if (!hasTypesafeKey && !hasLlmModel)
-  console.error("choose-mcp: no backend configured. Set CHOOSE_LLM_MODEL (OpenAI-compatible LLM) or TYPESAFE_API_KEY (Jev); every call will fail until then.");
+if (!IS_DOCTOR) {
+  if (!(DEFAULT_THRESHOLD >= 0 && DEFAULT_THRESHOLD <= 1)) throw new Error("CHOOSE_THRESHOLD must be a number between 0 and 1");
+  if (CACHE_DIR && (!Number.isFinite(CACHE_TTL_MS) || !(CACHE_TTL_MS > 0)))
+    throw new Error("CHOOSE_CACHE_TTL_MS must be a finite number > 0");
+  if (ASK_USER && (!Number.isFinite(ASK_USER_TIMEOUT_MS) || !(ASK_USER_TIMEOUT_MS > 0)))
+    throw new Error("CHOOSE_ASK_USER_TIMEOUT_MS must be a finite number > 0");
+  // Tool calls still fail with a clear error; this makes a broken install visible in the client's MCP logs right away.
+  if (!hasTypesafeKey && !hasLlmModel)
+    console.error("choose-mcp: no backend configured. Set CHOOSE_LLM_MODEL (OpenAI-compatible LLM) or TYPESAFE_API_KEY (Jev); every call will fail until then.");
+}
 
 async function jev(state: unknown, questions: Record<string, Question>): Promise<{ answers: Record<string, any> }> {
   const key = process.env.TYPESAFE_API_KEY?.trim();
@@ -351,4 +355,31 @@ function createServer() {
   return server;
 }
 
-serveStdio(createServer);
+async function runDoctorSample(backend: DoctorBackend, threshold: number): Promise<SampleDecisionResult> {
+  const run = backend === "typesafe" ? jev : llm;
+  const { answers } = await run(DOCTOR_SAMPLE.context, {
+    q: { type: "choice", instructions: DOCTOR_SAMPLE.question, criteria: { ...DOCTOR_SAMPLE.options } },
+  });
+  const { choice, confidence, probabilities, source, samples, orderDisagreement } = answers.q as {
+    choice: string;
+    confidence: number;
+    probabilities: Record<string, number>;
+    source?: "logprobs" | "sampling";
+    samples?: number;
+    orderDisagreement?: boolean;
+  };
+  return {
+    choice,
+    confidence,
+    probabilities,
+    uncertain: confidence < threshold || Boolean(orderDisagreement),
+    ...(source ? { source } : {}),
+    ...(samples !== undefined ? { samples } : {}),
+  };
+}
+
+if (IS_DOCTOR) {
+  process.exitCode = await runDoctor({ version, env: process.env, runSample: runDoctorSample });
+} else {
+  serveStdio(createServer);
+}
